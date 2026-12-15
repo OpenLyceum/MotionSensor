@@ -37,6 +37,8 @@
     "panRight": "Desplazar a la derecha",
     "panUp": "Desplazar hacia arriba",
     "panDown": "Desplazar hacia abajo",
+    "plotArea": "Área de trazado de la gráfica",
+    "plotAreaHelp": "Las teclas de flecha desplazan la gráfica. Mantén Mayús para desplazar lentamente.",
     "xAxisChanged": "El eje horizontal ahora es {{property}}. La gráfica se ha borrado.",
     "yAxisChanged": "El eje vertical ahora es {{property}}. La gráfica se ha borrado."
   },

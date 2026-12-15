@@ -37,6 +37,8 @@
     "panRight": "Déplacer vers la droite",
     "panUp": "Déplacer vers le haut",
     "panDown": "Déplacer vers le bas",
+    "plotArea": "Zone de tracé du graphique",
+    "plotAreaHelp": "Les touches fléchées déplacent le graphique. Maintenez Maj pour un déplacement lent.",
     "xAxisChanged": "L'axe horizontal est maintenant {{property}}. Le graphique a été effacé.",
     "yAxisChanged": "L'axe vertical est maintenant {{property}}. Le graphique a été effacé."
   },

@@ -173,6 +173,9 @@ export class ConfigurableGraph extends Node {
     this.chartRectangle = new ChartRectangle(this.chartTransform, {
       fill: MotionSensorColors.chartBackgroundColorProperty,
       stroke: MotionSensorColors.panelBorderColorProperty,
+      // GraphInteractionHandler makes this focusable for arrow-key panning.
+      accessibleName: StringManager.getInstance().getGraphA11yStrings().plotAreaStringProperty,
+      accessibleHelpText: StringManager.getInstance().getGraphA11yStrings().plotAreaHelpStringProperty,
     });
     this.graphContentNode.addChild(this.chartRectangle);
 
@@ -676,6 +679,8 @@ export class ConfigurableGraph extends Node {
     this.headerBar.dispose();
     // The control buttons link to sim-lifetime accessible-name Properties.
     this.controlButtonsPanel.disposeSubtree();
+    // So does the plot area's accessible name.
+    this.chartRectangle.dispose();
     this.graphVisibleProperty.dispose();
     this.isDraggingProperty.dispose();
     this.isResizingProperty.dispose();

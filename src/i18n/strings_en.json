@@ -37,6 +37,8 @@
     "panRight": "Pan right",
     "panUp": "Pan up",
     "panDown": "Pan down",
+    "plotArea": "Graph plot area",
+    "plotAreaHelp": "Arrow keys pan the graph. Hold Shift to pan slowly.",
     "xAxisChanged": "Horizontal axis is now {{property}}. The graph was cleared.",
     "yAxisChanged": "Vertical axis is now {{property}}. The graph was cleared."
   },

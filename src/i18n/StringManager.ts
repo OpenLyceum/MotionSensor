@@ -101,6 +101,9 @@ export type GraphA11yStrings = {
   readonly panRightStringProperty: ReadOnlyProperty<string>;
   readonly panUpStringProperty: ReadOnlyProperty<string>;
   readonly panDownStringProperty: ReadOnlyProperty<string>;
+  /** Name of the focusable plot area that arrow keys pan. */
+  readonly plotAreaStringProperty: ReadOnlyProperty<string>;
+  readonly plotAreaHelpStringProperty: ReadOnlyProperty<string>;
   /** "…is now {{property}}." */
   readonly xAxisChangedStringProperty: ReadOnlyProperty<string>;
   readonly yAxisChangedStringProperty: ReadOnlyProperty<string>;
