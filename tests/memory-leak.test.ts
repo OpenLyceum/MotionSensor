@@ -19,6 +19,9 @@ import { ConfigurableGraph } from "../src/common/view/graph/ConfigurableGraph.js
 import { GraphControlsPanel } from "../src/common/view/graph/GraphControlsPanel.js";
 import type { PlottableProperty } from "../src/common/view/graph/PlottableProperty.js";
 import { PlayAreaNode } from "../src/common/view/PlayAreaNode.js";
+import { RecordControl } from "../src/common/view/RecordControl.js";
+import { SensorOptionsPanel } from "../src/common/view/SensorOptionsPanel.js";
+import { SensorPanel } from "../src/common/view/SensorPanel.js";
 import { StringManager } from "../src/i18n/StringManager.js";
 import { MotionSensorPreferencesModel } from "../src/preferences/MotionSensorPreferencesModel.js";
 import { SensorModel } from "../src/sensor/model/SensorModel.js";
@@ -99,6 +102,9 @@ const viewPlottables: PlottableProperty[] = [
 ];
 const viewListParent = new Node();
 const showTableProperty = new BooleanProperty(true);
+const sensorSource = new SensorPositionSource();
+const simulationA11yStrings = StringManager.getInstance().getSimulationA11yStrings();
+const sensorA11yStrings = StringManager.getInstance().getSensorA11yStrings();
 
 /** Sim-lifetime string, accessible-name and model Properties the data table links to. */
 const dataTableLinkedProperties: readonly object[] = [
@@ -173,10 +179,36 @@ describeDisposalLeaks([
     create: createDataTable,
     keepAlive: () => [pointerModel, viewListParent, ...dataTableLinkedProperties],
   },
+  // memory-leak-covers: GraphInteractionHandler
   {
     name: "ConfigurableGraph",
     create: createGraph,
     keepAlive: () => [pointerModel, viewListParent, ...graphLinkedProperties],
+  },
+  {
+    name: "RecordControl",
+    create: () => new RecordControl(pointerModel, simulationA11yStrings, viewListParent),
+    keepAlive: () => [pointerModel, viewListParent, simulationA11yStrings],
+  },
+  {
+    name: "SensorPanel",
+    create: () =>
+      new SensorPanel({
+        source: sensorSource,
+        a11y: sensorA11yStrings,
+        showDiagnosticsProperty: preferences.showDiagnosticsProperty,
+      }),
+    keepAlive: () => [sensorSource, sensorA11yStrings, preferences],
+  },
+  {
+    name: "SensorOptionsPanel",
+    create: () =>
+      new SensorOptionsPanel({
+        source: sensorSource,
+        runStateProperty: sensorModel.runStateProperty,
+        listParent: viewListParent,
+      }),
+    keepAlive: () => [sensorSource, sensorModel, viewListParent],
   },
 ]);
 

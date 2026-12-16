@@ -218,8 +218,11 @@ export class SensorPanel extends MotionSensorPanel {
       },
     );
 
+    const rawPositionValueProperty = new DerivedProperty([source.sensorPositionProperty], (metres) =>
+      StringUtils.toFixedLTR(metres, 3),
+    );
     const rawPositionProperty = new PatternStringProperty(sensorStrings.rawPositionPatternStringProperty, {
-      position: new DerivedProperty([source.sensorPositionProperty], (metres) => StringUtils.toFixedLTR(metres, 3)),
+      position: rawPositionValueProperty,
     });
     const diagnosticsText = new Text(rawPositionProperty, {
       font: MESSAGE_FONT,
@@ -243,33 +246,34 @@ export class SensorPanel extends MotionSensorPanel {
       maxWidth: CONTROL_PANEL_WIDTH - SENSOR_PANEL_SETTINGS.RAW_READING_TEXT_MAX_WIDTH_OFFSET,
     });
 
-    super(
-      new VBox({
-        align: "left",
-        spacing: SENSOR_PANEL_SETTINGS.CONSTRUCTOR_SPACING,
-        preferredWidth: CONTROL_PANEL_WIDTH - 24,
-        stretch: true,
-        children: [
-          statusRow,
-          deviceNameText,
-          ...(connectButton === null ? [] : [connectButton]),
-          ...(connectUsbButton === null ? [] : [connectUsbButton]),
-          disconnectButton,
-          unavailableText,
-          errorText,
-          diagnosticsText,
-          measurementListText,
-          rawReadingText,
-        ],
-      }),
-      { minWidth: CONTROL_PANEL_WIDTH },
-    );
+    const content = new VBox({
+      align: "left",
+      spacing: SENSOR_PANEL_SETTINGS.CONSTRUCTOR_SPACING,
+      preferredWidth: CONTROL_PANEL_WIDTH - 24,
+      stretch: true,
+      children: [
+        statusRow,
+        deviceNameText,
+        ...(connectButton === null ? [] : [connectButton]),
+        ...(connectUsbButton === null ? [] : [connectUsbButton]),
+        disconnectButton,
+        unavailableText,
+        errorText,
+        diagnosticsText,
+        measurementListText,
+        rawReadingText,
+      ],
+    });
+
+    super(content, { minWidth: CONTROL_PANEL_WIDTH });
 
     this.connectButton = connectButton;
     this.connectUsbButton = connectUsbButton;
     this.disconnectButton = disconnectButton;
 
     this.disposeSensorPanel = () => {
+      // Dispose the control subtree first while the derived Properties they link to still exist.
+      content.disposeSubtree();
       for (const property of [
         statusTextProperty,
         statusColorProperty,
@@ -280,6 +284,7 @@ export class SensorPanel extends MotionSensorPanel {
         errorTextProperty,
         hasErrorProperty,
         rawPositionProperty,
+        rawPositionValueProperty,
       ]) {
         property.dispose();
       }

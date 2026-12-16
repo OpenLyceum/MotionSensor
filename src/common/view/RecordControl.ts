@@ -58,6 +58,8 @@ export class RecordControl extends MotionSensorPanel {
     const isRecordingProperty = new DerivedProperty([model.runStateProperty], (state) => state === RunState.RECORDING);
     const isIdleProperty = new DerivedProperty([model.runStateProperty], (state) => state !== RunState.RECORDING);
     const hasRecordingProperty = new DerivedProperty([model.runStateProperty], (state) => state === RunState.STOPPED);
+    // Owned wrapper so ButtonNode/ButtonModel listeners on enabledProperty are released on dispose.
+    const canRecordProperty = new DerivedProperty([model.canRecordProperty], (canRecord) => canRecord);
 
     const recordButton = new RectangularPushButton({
       ...FLAT_PANEL_PUSH_BUTTON_OPTIONS,
@@ -65,7 +67,7 @@ export class RecordControl extends MotionSensorPanel {
       listener: () => model.startRecording(),
       accessibleName: a11y.controls.recordButtonStringProperty,
       visibleProperty: isIdleProperty,
-      enabledProperty: model.canRecordProperty,
+      enabledProperty: canRecordProperty,
     });
 
     const stopButton = new RectangularPushButton({
@@ -156,25 +158,24 @@ export class RecordControl extends MotionSensorPanel {
       lineWrap: CONTROL_PANEL_WIDTH - RECORD_CONTROL_SETTINGS.WAITING_TEXT_LINE_WRAP_OFFSET,
     });
 
-    super(
-      new VBox({
-        align: "center",
-        spacing: RECORD_CONTROL_SETTINGS.CONSTRUCTOR_SPACING,
-        preferredWidth: CONTROL_PANEL_WIDTH - 24,
-        stretch: false,
-        children: [
-          elapsedText,
-          new HBox({
-            spacing: RECORD_CONTROL_SETTINGS.CONSTRUCTOR_SPACING,
-            children: [recordButton, stopButton, clearButton],
-          }),
-          sampleRateRow,
-          connectFirstText,
-          waitingText,
-        ],
-      }),
-      { minWidth: CONTROL_PANEL_WIDTH },
-    );
+    const content = new VBox({
+      align: "center",
+      spacing: RECORD_CONTROL_SETTINGS.CONSTRUCTOR_SPACING,
+      preferredWidth: CONTROL_PANEL_WIDTH - 24,
+      stretch: false,
+      children: [
+        elapsedText,
+        new HBox({
+          spacing: RECORD_CONTROL_SETTINGS.CONSTRUCTOR_SPACING,
+          children: [recordButton, stopButton, clearButton],
+        }),
+        sampleRateRow,
+        connectFirstText,
+        waitingText,
+      ],
+    });
+
+    super(content, { minWidth: CONTROL_PANEL_WIDTH });
 
     this.recordButton = recordButton;
     this.stopButton = stopButton;
@@ -183,11 +184,13 @@ export class RecordControl extends MotionSensorPanel {
     this.sampleRateComboBox = sampleRateComboBox;
 
     this.disposeRecordControl = () => {
-      sampleRateComboBox.dispose();
+      // Dispose the control subtree first while the derived Properties they link to still exist.
+      content.disposeSubtree();
       for (const property of [
         isRecordingProperty,
         isIdleProperty,
         hasRecordingProperty,
+        canRecordProperty,
         elapsedProperty,
         elapsedValueProperty,
         needsSensorProperty,

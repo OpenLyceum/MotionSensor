@@ -173,44 +173,43 @@ export class SensorOptionsPanel extends MotionSensorPanel {
       },
     );
 
-    super(
-      new VBox({
-        align: "left",
-        spacing: SENSOR_OPTIONS_PANEL_SETTINGS.CONSTRUCTOR_SPACING,
-        preferredWidth: CONTROL_PANEL_WIDTH - 24,
-        stretch: false,
-        children: [
-          new Text(strings.titleStringProperty, {
-            font: TITLE_FONT,
-            fill: MotionSensorColors.textColorProperty,
-            maxWidth: CONTROL_PANEL_WIDTH - SENSOR_OPTIONS_PANEL_SETTINGS.CONSTRUCTOR_MAX_WIDTH_OFFSET,
-          }),
-          changeSignCheckbox,
-          zeroAtStartCheckbox,
-          // One per row: side by side the two labels are wider than the control
-          // column, and a panel that sticks out past its neighbours reads as a
-          // mistake.
-          new VBox({
-            align: "left",
-            spacing: SENSOR_OPTIONS_PANEL_SETTINGS.ITEM_4_SPACING,
-            children: [zeroNowButton, removeZeroButton],
-          }),
-          offsetText,
-          new HBox({
-            spacing: SENSOR_OPTIONS_PANEL_SETTINGS.CONSTRUCTOR_SPACING,
-            children: [
-              new Text(strings.rangeStringProperty, {
-                font: LABEL_FONT,
-                fill: MotionSensorColors.textColorProperty,
-                maxWidth: CONTROL_PANEL_WIDTH - 140,
-              }),
-              rangeComboBox,
-            ],
-          }),
-        ],
-      }),
-      { minWidth: CONTROL_PANEL_WIDTH },
-    );
+    const content = new VBox({
+      align: "left",
+      spacing: SENSOR_OPTIONS_PANEL_SETTINGS.CONSTRUCTOR_SPACING,
+      preferredWidth: CONTROL_PANEL_WIDTH - 24,
+      stretch: false,
+      children: [
+        new Text(strings.titleStringProperty, {
+          font: TITLE_FONT,
+          fill: MotionSensorColors.textColorProperty,
+          maxWidth: CONTROL_PANEL_WIDTH - SENSOR_OPTIONS_PANEL_SETTINGS.CONSTRUCTOR_MAX_WIDTH_OFFSET,
+        }),
+        changeSignCheckbox,
+        zeroAtStartCheckbox,
+        // One per row: side by side the two labels are wider than the control
+        // column, and a panel that sticks out past its neighbours reads as a
+        // mistake.
+        new VBox({
+          align: "left",
+          spacing: SENSOR_OPTIONS_PANEL_SETTINGS.ITEM_4_SPACING,
+          children: [zeroNowButton, removeZeroButton],
+        }),
+        offsetText,
+        new HBox({
+          spacing: SENSOR_OPTIONS_PANEL_SETTINGS.CONSTRUCTOR_SPACING,
+          children: [
+            new Text(strings.rangeStringProperty, {
+              font: LABEL_FONT,
+              fill: MotionSensorColors.textColorProperty,
+              maxWidth: CONTROL_PANEL_WIDTH - 140,
+            }),
+            rangeComboBox,
+          ],
+        }),
+      ],
+    });
+
+    super(content, { minWidth: CONTROL_PANEL_WIDTH });
 
     this.changeSignCheckbox = changeSignCheckbox;
     this.zeroAtStartCheckbox = zeroAtStartCheckbox;
@@ -219,12 +218,9 @@ export class SensorOptionsPanel extends MotionSensorPanel {
     this.rangeComboBox = rangeComboBox;
 
     this.disposeSensorOptionsPanel = () => {
-      // The controls first: they hold listeners on the Properties below.
+      // The control subtree first: controls hold listeners on the Properties below.
+      content.disposeSubtree();
       for (const disposable of [
-        changeSignCheckbox,
-        zeroNowButton,
-        removeZeroButton,
-        rangeComboBox,
         offsetProperty,
         offsetValueProperty,
         canRemoveZeroProperty,

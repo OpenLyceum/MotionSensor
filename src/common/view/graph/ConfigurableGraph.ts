@@ -436,22 +436,28 @@ export class ConfigurableGraph extends Node {
     this.graphContentNode.addChild(this.controlButtonsPanel);
 
     // Update labels when axes change
-    this.xPropertyProperty.link((property) => {
+    this.xPropertyProperty.link((property, oldProperty) => {
       this.xAxisLabelNode.string = this.formatAxisLabel(property);
       this.xAxisLabelNode.centerX = this.graphWidth / 2;
       this.replot();
-      announceGraphChange(
-        graphStrings.xAxisChangedStringProperty.value.replace("{{property}}", this.getNameValue(property.name)),
-      );
+      if (oldProperty !== null) {
+        announceGraphChange(
+          this,
+          graphStrings.xAxisChangedStringProperty.value.replace("{{property}}", this.getNameValue(property.name)),
+        );
+      }
     });
 
-    this.yPropertyProperty.link((property) => {
+    this.yPropertyProperty.link((property, oldProperty) => {
       this.yAxisLabelNode.string = this.formatAxisLabel(property);
       this.yAxisLabelNode.centerY = this.graphHeight / 2;
       this.replot();
-      announceGraphChange(
-        graphStrings.yAxisChangedStringProperty.value.replace("{{property}}", this.getNameValue(property.name)),
-      );
+      if (oldProperty !== null) {
+        announceGraphChange(
+          this,
+          graphStrings.yAxisChangedStringProperty.value.replace("{{property}}", this.getNameValue(property.name)),
+        );
+      }
     });
 
     // Create header bar (checkbox is now in ToolsControlPanel)

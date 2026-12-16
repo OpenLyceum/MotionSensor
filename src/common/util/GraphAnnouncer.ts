@@ -2,19 +2,20 @@ import { GRAPH_ANNOUNCER_SETTINGS } from "../../MotionSensorConstants.js";
 /**
  * GraphAnnouncer.ts
  *
- * Voicing for the configurable graph. Changing an axis replaces the plot
- * wholesale — the label, the scale and every point — which a sighted user takes
- * in at a glance and a screen-reader user otherwise learns only by hunting. One
- * spoken sentence per change closes that gap.
+ * Screen-reader announcements for the configurable graph. Changing an axis
+ * replaces the plot wholesale — the label, the scale and every point — which a
+ * sighted user takes in at a glance and a screen-reader user otherwise learns
+ * only by hunting. One spoken sentence per change closes that gap.
  *
- * Voicing is used rather than a manual ARIA live region so the announcement
- * honours the user's own voicing preferences, following PhET's practice.
+ * Announcements go through Scenery's PDOM description utterance queue via
+ * `addAccessibleContextResponse` so screen-reader users receive them even when
+ * Voicing is disabled.
  *
  * The utterance is reused and given a stable delay so that flicking through the
  * combo box announces where you landed, not every option you passed on the way.
  */
 
-import { voicingUtteranceQueue } from "scenerystack/scenery";
+import type { Node } from "scenerystack/scenery";
 import { Utterance } from "scenerystack/utterance-queue";
 import MotionSensorNamespace from "../../MotionSensorNamespace.js";
 
@@ -30,11 +31,11 @@ const graphChangeUtterance = new Utterance({
 });
 
 /**
- * Speak a sentence describing a change to the graph.
+ * Announce a sentence describing a change to the graph via the PDOM.
  */
-export function announceGraphChange(message: string): void {
+export function announceGraphChange(node: Node, message: string): void {
   graphChangeUtterance.alert = message;
-  voicingUtteranceQueue.addToBack(graphChangeUtterance);
+  node.addAccessibleContextResponse(graphChangeUtterance, "queue");
 }
 
 MotionSensorNamespace.register("announceGraphChange", announceGraphChange);
