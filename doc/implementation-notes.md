@@ -12,6 +12,7 @@ src/
   preferences/     model, node, motionSensorQueryParameters.ts
   common/
     model/         recording state machine, trace + derivatives, sources
+      hardware/    MotionSensorDevice.ts, BluetoothMotionSensor.ts, UsbMotionSensor.ts, PascoMotionProtocol.ts
     view/          graph, play area, controls — ONE ScreenView for both screens
       graph/       ConfigurableGraph (copy-fork; see below)
   simulation/      SimulationScreen + SimulationModel + summary content
@@ -80,18 +81,25 @@ little-endian echo time in microseconds.
 
 ### Two transports, one device interface
 
-`TMotionSensorDevice` (`src/sensor/model/MotionSensorDevice.ts`) is the seam
+`TMotionSensorDevice` (`src/common/model/hardware/MotionSensorDevice.ts`) is the seam
 between `BluetoothMotionSensor` and `UsbMotionSensor`; the PASCO packets are
 identical and only the envelope differs. The panel shows one Connect button per
 transport the browser supports, and the click picks the transport.
 
-All four files under `src/sensor/model/` are **copied from MotionMatch**, where
-the USB framing, the bridge-enable control transfer and the stream packet
-layout were recovered — its `doc/implementation-notes.md` has the full account.
-Fixes to either copy have to be ported by hand. One such fix worth knowing:
-WebUSB cannot cancel a `transferIn`, so a read that outruns its deadline is kept
-and awaited again by the next read, never abandoned — an abandoned one swallows
-the device's next packet and leaves every later read one behind.
+All four files under `src/common/model/hardware/` (`MotionSensorDevice.ts`,
+`BluetoothMotionSensor.ts`, `UsbMotionSensor.ts`, `PascoMotionProtocol.ts`) are
+**copied from MotionMatch**, where the USB framing, the bridge-enable control
+transfer and the stream packet layout were recovered — its
+`doc/implementation-notes.md` has the full account. Fixes to either copy have to
+be ported by hand. Two fixes worth knowing:
+
+- WebUSB cannot cancel a `transferIn`, so a read that outruns its deadline is
+  kept and awaited again by the next read, never abandoned — an abandoned one
+  swallows the device's next packet and leaves every later read one behind.
+- `UsbMotionSensor` serializes `startStreaming()` and `stopStreaming()` via
+  `startPromise` / `stopPromise` so overlapping stream control cannot race
+  asynchronous USB writes, and removes its `navigator.usb` `disconnect` listener
+  inside `handleDisconnect` on unexpected removal.
 
 ## The configurable graph
 
@@ -100,10 +108,13 @@ lives in OscillationsAndChaos, Resonance, ACPhasor and TrackLab, each drifted
 from the others; there is no shared package to import. This copy is ACPhasor's
 (the only one with real `dispose()` support, which the memory-leak suite needs)
 with OscillationsAndChaos's accessibility work — accessible names on the zoom and
-pan buttons, and the spoken axis-change announcement — added back on top. A fix
-made here has to be ported to the others by hand, and vice versa.
+pan buttons, `accessibleName` / `accessibleHelpText` (`graph.plotArea` /
+`graph.plotAreaHelp`) on the focusable `ChartRectangle` (read through
+`StringManager.getGraphA11yStrings()`, stored under the `graph` block in
+`strings_*.json`), and the spoken axis-change announcement — added back on top.
+A fix made here has to be ported to the others by hand, and vice versa.
 
-Three decisions are specific to this sim:
+Four decisions are specific to this sim:
 
 - **Points come from `model.sampleEmitter`, not from `step()`.** Upstream calls
   `addDataPoint()` once per animation frame, which spaces points by frame time;
@@ -112,7 +123,13 @@ Three decisions are specific to this sim:
   multiples of the period.
 - **The graph is disposed explicitly** by the ScreenView rather than relying on
   child disposal, so its combo boxes, derived Properties and pointer listeners
-  come down with it.
+  come down with it. `ConfigurableGraph.dispose()` also disposes
+  `controlButtonsPanel.disposeSubtree()` and `chartRectangle.dispose()` so
+  sim-lifetime accessible-name links do not retain a disposed graph.
+- **Pinch-zoom distance is guarded against zero.** `GraphInteractionHandler`
+  clamps the touch separation to `GRAPH_INTERACTION_HANDLER_SETTINGS.MIN_PINCH_DISTANCE`
+  (1 px) so touching fingers never divide by zero and push an infinite range into
+  `ChartTransform`.
 - **Changing an axis replots rather than clearing.** Upstream blanks the graph
   when an axis changes, which is right when the sim regenerates data every frame
   and useless for a one-shot recording — a student would have to walk the motion
@@ -145,9 +162,12 @@ Three decisions worth knowing:
   alignment, the heading row and the decimal count are pinned by tests rather
   than by eye. The download writes exactly the two columns on screen.
 
-Like the graph, the table is **disposed explicitly** by the ScreenView: it owns
-combo boxes, derived Properties and an input listener that plain child disposal
-would leave behind.
+Like the graph, the table is **disposed explicitly** by the ScreenView:
+`DataTableNode.dispose()` calls `content.disposeSubtree()` (covering both combo
+boxes, scroll/download buttons, and the footer `Text`) and disposes
+`downloadLabel` (since `ButtonNode` wraps its content) *before* disposing the
+Properties they listen to, so sim-lifetime string links cannot keep a disposed
+table alive.
 
 ## Sensor options
 
@@ -204,21 +224,46 @@ devices that reject it.
 
 | Parameter | Default | Purpose |
 |---|---|---|
-| `?showDiagnostics=` | false | Show the device's measurement list and raw readings |
+| `?showDiagnostics` | false | Show the device's measurement list and raw readings; accepts bare `?showDiagnostics` or `?showDiagnostics=true` (also in Preferences → Simulation) |
 | `?pollIntervalMs=` | 40 | Sensor sample period (poll or stream); raise it when debugging a flaky link |
 | `?sensorStreaming=` | true | `false` forces polling on a transport that could stream (USB) |
 | `?usbBringUp=` | off | `probe` claims a USB device and reports its descriptors without sending anything, so Record stays disabled; `all` drops the vendor filter; `probeAll` does both |
 
 ## Testing
 
-Transports cannot be exercised headless, which is exactly why the pure layers
-are covered: `motionMath.test.ts` (the differentiator, including its ends),
-`PascoMotionProtocol.test.ts` (the wire format, both envelopes),
-`UsbMotionSensor.test.ts` (the stream's stop is always sent; a timed-out read
-never costs the next answer), and `MotionSensorModel.test.ts`
-(the recording state machine, exact sample times, the dt clamp, the derivative
-signs and the duration cap).
+Requires Node >= 26 (`engines.node` / `devEngines.runtime`); TypeScript tooling
+scripts run natively with `node`.
 
-`npm run test:fuzz:quick` is the one check that exercises real construction of
-both screens in a browser; run it after touching anything in the sensor path or
-the graph.
+Transports cannot be exercised headless, which is exactly why the pure layers
+are covered under `npm test` (Vitest):
+
+- `tests/common/model/motionMath.test.ts` — the differentiator, including its ends
+- `tests/common/model/MotionSensorModel.test.ts` — recording state machine,
+  exact sample times, dt clamp, derivative signs, and duration cap
+- `tests/common/model/SensorPositionSource.test.ts` — stream-silence watchdog
+  and zero-at-start against a mocked USB device
+- `tests/common/model/sensorMeasurement.test.ts` — range gate, zeroing, sign flip
+- `tests/common/view/dataTableCsv.test.ts` — CSV headings, alignment, decimals
+- `tests/sensor/model/PascoMotionProtocol.test.ts` — wire format, both envelopes
+- `tests/sensor/model/UsbMotionSensor.test.ts` — stream stop always sent;
+  timed-out read never costs the next answer
+- `tests/memory-leak.test.ts` — WeakRef/GC regression suite (`MotionSensorModel`,
+  plus `describeDisposalLeaks` with `keepAlive` helpers over
+  `PointerPositionSource`, `SensorPositionSource`,
+  `SimulationScreenSummaryContent`, `SensorScreenSummaryContent`,
+  `GraphControlsPanel`, `PlayAreaNode`, `DataTableNode`, and `ConfigurableGraph`,
+  and `expectNoListenerGrowth` listener-count assertions for `DataTableNode` and
+  `ConfigurableGraph`)
+
+Additional checks:
+
+- `npm run test:soak` — headless (`tests/soak/headless.soak.ts` via
+  `npm run test:soak:headless`) and browser Reset-All (`tests/soak/browser.spec.ts`
+  via `npm run test:soak:browser`) memory soaks
+- `npm run test:fuzz` (`test:fuzz:quick`, `test:fuzz:long`) — exercises real
+  construction of both screens in a browser (`tests/fuzz/fuzz.spec.ts`); run
+  `npm run test:fuzz:quick` after touching anything in the sensor path or graph
+- `npm run test:architecture` — Node test runner specs
+  (`tests/architecture.node-test.ts`, `tests/biome-plugins.node-test.ts`)
+
+CI gate: `npm run lint && npm run check && npm run check:architecture && npm run check:unused && npm run build && npm test`.

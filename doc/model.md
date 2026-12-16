@@ -80,8 +80,8 @@ never the buffer silently dropping the beginning.
 ## The derivative chain
 
 Position is smoothed with a **causal trailing mean**, then differentiated twice,
-each time with a **trailing least-squares window spanning 0.2 s** — five samples
-at 20 Hz, ten at 50 Hz, a floor of three at the slowest rate. The window is a
+each time with a **trailing least-squares window spanning 0.2 s** — four samples
+at 20 Hz, ten at 50 Hz, a floor of three at 5 Hz and 10 Hz. The window is a
 duration rather than a sample count precisely because the rate is a choice: the
 same walk must read as the same speed at 5 Hz and at 50 Hz.
 
