@@ -4,8 +4,10 @@
     "simulation": "Simulación",
     "sensor": "Sensor de movimiento"
   },
-  "showGraph": "Mostrar la gráfica",
-  "showTable": "Mostrar la tabla",
+  "visibility": {
+    "showGraph": "Mostrar la gráfica",
+    "showTable": "Mostrar la tabla"
+  },
   "axes": {
     "time": "Tiempo",
     "position": "Posición",
@@ -76,10 +78,6 @@
     "rangeShort": "Corto",
     "offsetPattern": "Desplazamiento de cero: {{offset}} m"
   },
-  "preferences": {
-    "title": "Simulación",
-    "showDiagnostics": "Mostrar el diagnóstico del sensor"
-  },
   "a11y": {
     "simulation": {
       "screenSummary": {
@@ -124,5 +122,9 @@
         "clearButton": "Borrar el movimiento grabado"
       }
     }
+  },
+  "preferences": {
+    "title": "Simulación",
+    "showDiagnostics": "Mostrar el diagnóstico del sensor"
   }
 }

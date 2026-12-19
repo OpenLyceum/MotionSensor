@@ -4,8 +4,10 @@
     "simulation": "Simulation",
     "sensor": "Capteur de mouvement"
   },
-  "showGraph": "Afficher le graphique",
-  "showTable": "Afficher le tableau",
+  "visibility": {
+    "showGraph": "Afficher le graphique",
+    "showTable": "Afficher le tableau"
+  },
   "axes": {
     "time": "Temps",
     "position": "Position",
@@ -76,10 +78,6 @@
     "rangeShort": "Courte",
     "offsetPattern": "Décalage de zéro : {{offset}} m"
   },
-  "preferences": {
-    "title": "Simulation",
-    "showDiagnostics": "Afficher les diagnostics du capteur"
-  },
   "a11y": {
     "simulation": {
       "screenSummary": {
@@ -124,5 +122,9 @@
         "clearButton": "Effacer le mouvement enregistré"
       }
     }
+  },
+  "preferences": {
+    "title": "Simulation",
+    "showDiagnostics": "Afficher les diagnostics du capteur"
   }
 }

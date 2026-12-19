@@ -33,6 +33,7 @@ import {
   type TReadOnlyProperty,
 } from "scenerystack/axon";
 import { toFixed } from "scenerystack/dot";
+import { StringUtils } from "scenerystack/phetcommon";
 import { HBox, Node, Rectangle, Text, type TInputListener, VBox } from "scenerystack/scenery";
 import { PhetFont } from "scenerystack/scenery-phet";
 import { ComboBox, RectangularPushButton } from "scenerystack/sun";
@@ -334,7 +335,7 @@ export class DataTableNode extends MotionSensorPanel {
       const label = (plottable: PlottableProperty) =>
         plottable.unit === undefined
           ? nameOf(plottable)
-          : pattern.replace("{{name}}", nameOf(plottable)).replace("{{unit}}", plottable.unit);
+          : StringUtils.fillIn(pattern, { name: nameOf(plottable), unit: plottable.unit });
       headerA.string = label(columnAProperty.value);
       headerB.string = label(columnBProperty.value);
       headerA.right = COLUMN_WIDTH;
