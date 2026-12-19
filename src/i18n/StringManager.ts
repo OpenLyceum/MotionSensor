@@ -153,14 +153,9 @@ export class StringManager {
     };
   }
 
-  /** Label for the graph's visibility checkbox. */
-  public getShowGraphStringProperty(): ReadOnlyProperty<string> {
-    return stringProperties.showGraphStringProperty;
-  }
-
-  /** Label for the data table's visibility checkbox. */
-  public getShowTableStringProperty(): ReadOnlyProperty<string> {
-    return stringProperties.showTableStringProperty;
+  /** Labels for the graph and data table visibility checkboxes. */
+  public getVisibilityStrings() {
+    return stringProperties.visibility;
   }
 
   /** Column choosers, row counter and CSV download in the data table. */
@@ -204,6 +199,11 @@ export class StringManager {
   /** Accessibility strings for the Motion Sensor screen. */
   public getSensorA11yStrings(): SensorA11yStrings {
     return stringProperties.a11y.sensor;
+  }
+
+  /** Accessibility strings for every screen, one group per screen key. */
+  public getA11yStrings() {
+    return stringProperties.a11y;
   }
 
   /** Simulation-specific preference labels shown in Preferences → Simulation. */

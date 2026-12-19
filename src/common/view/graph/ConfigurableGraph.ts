@@ -27,6 +27,7 @@ import { ChartRectangle, ChartTransform, GridLineSet, LinePlot, TickLabelSet, Ti
 import { Range, toFixed } from "scenerystack/dot";
 import { Shape } from "scenerystack/kite";
 import { Orientation } from "scenerystack/phet-core";
+import { StringUtils } from "scenerystack/phetcommon";
 import { FireListener, HBox, Node, Rectangle, Text } from "scenerystack/scenery";
 import { PhetFont } from "scenerystack/scenery-phet";
 import { StringManager } from "../../../i18n/StringManager.js";
@@ -443,7 +444,9 @@ export class ConfigurableGraph extends Node {
       if (oldProperty !== null) {
         announceGraphChange(
           this,
-          graphStrings.xAxisChangedStringProperty.value.replace("{{property}}", this.getNameValue(property.name)),
+          StringUtils.fillIn(graphStrings.xAxisChangedStringProperty.value, {
+            property: this.getNameValue(property.name),
+          }),
         );
       }
     });
@@ -455,7 +458,9 @@ export class ConfigurableGraph extends Node {
       if (oldProperty !== null) {
         announceGraphChange(
           this,
-          graphStrings.yAxisChangedStringProperty.value.replace("{{property}}", this.getNameValue(property.name)),
+          StringUtils.fillIn(graphStrings.yAxisChangedStringProperty.value, {
+            property: this.getNameValue(property.name),
+          }),
         );
       }
     });

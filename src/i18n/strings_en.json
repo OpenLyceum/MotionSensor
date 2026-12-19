@@ -4,8 +4,10 @@
     "simulation": "Simulation",
     "sensor": "Motion Sensor"
   },
-  "showGraph": "Show graph",
-  "showTable": "Show table",
+  "visibility": {
+    "showGraph": "Show graph",
+    "showTable": "Show table"
+  },
   "axes": {
     "time": "Time",
     "position": "Position",
@@ -76,10 +78,6 @@
     "rangeShort": "Short",
     "offsetPattern": "Zero offset: {{offset}} m"
   },
-  "preferences": {
-    "title": "Simulation",
-    "showDiagnostics": "Show sensor diagnostics"
-  },
   "a11y": {
     "simulation": {
       "screenSummary": {
@@ -124,5 +122,9 @@
         "clearButton": "Clear the recorded motion"
       }
     }
+  },
+  "preferences": {
+    "title": "Simulation",
+    "showDiagnostics": "Show sensor diagnostics"
   }
 }

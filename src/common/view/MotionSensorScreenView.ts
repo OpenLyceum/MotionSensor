@@ -204,11 +204,11 @@ export class MotionSensorScreenView extends ScreenView {
 
     const showGraphCheckbox = MotionSensorScreenView.createCheckbox(
       graph.getGraphVisibleProperty(),
-      strings.getShowGraphStringProperty(),
+      strings.getVisibilityStrings().showGraphStringProperty,
     );
     const showTableCheckbox = MotionSensorScreenView.createCheckbox(
       showTableProperty,
-      strings.getShowTableStringProperty(),
+      strings.getVisibilityStrings().showTableStringProperty,
     );
     const viewControl = new VBox({
       align: "left",
