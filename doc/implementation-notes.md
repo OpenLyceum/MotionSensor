@@ -1,8 +1,9 @@
-# Implementation notes — Motion Sensor
+# Motion Sensor — Implementation Notes
 
-Architecture, and the things that will bite.
+Architecture, PASCO link, graph/table design, and the things that will bite. Sampling, causal
+derivatives and host-side sensor adjustments are in [model.md](./model.md).
 
-## Shape of the sim
+## Architecture
 
 ```
 src/
@@ -33,13 +34,15 @@ This is deliberate: a student who has done the mouse version should recognise
 the sensor version instantly, and the only way to guarantee that is for it to be
 literally the same view.
 
-## The source abstraction
+## Key design decisions
+
+### The source abstraction
 
 `TPositionSource` is the seam. It answers one question — where is the walker
 right now, in metres from the sensor — and the model samples that answer on its
 own fixed clock.
 
-This differs from `RadioactivityAndMeasurements`'s `TCountSource` on purpose. That
+This differs from `RadioactivityAndStatistics`'s `TCountSource` on purpose. That
 contract exposes a monotonically increasing total so a mismatch between the
 sim's clock and the device's cannot lose events; totals can be differenced over
 any interval. Position is a continuous signal that is **sampled**, not
@@ -54,7 +57,7 @@ student.
 ## The PASCO link
 
 The sim implements only the PASCO packets needed by the Wireless Motion Sensor,
-following the dependency-free client in `RadioactivityAndMeasurements`. The
+following the dependency-free client in `RadioactivityAndStatistics`. The
 PS-3219 lives on GATT service 1; the sample it answers with is a two-byte
 little-endian echo time in microseconds.
 
@@ -231,39 +234,20 @@ devices that reject it.
 
 ## Testing
 
-Requires Node >= 26 (`engines.node` / `devEngines.runtime`); TypeScript tooling
-scripts run natively with `node`.
+Transports cannot be exercised headless, so the pure math, state-machine, CSV and mocked-transport
+layers are covered under `npm test` (Vitest):
 
-Transports cannot be exercised headless, which is exactly why the pure layers
-are covered under `npm test` (Vitest):
+- `tests/common/model/motionMath.test.ts` — causal trailing mean and least-squares differentiator,
+  including startup windows.
+- `tests/common/model/MotionSensorModel.test.ts` — recording state machine, exact `index × period`
+  sample times, `dt` clamp, derivative signs and `60 s` duration cap.
+- `tests/common/model/SensorPositionSource.test.ts` and `sensorMeasurement.test.ts` — stream-silence
+  watchdog, first-reading `t = 0` / zero-at-start, range gate, zero offset and sign flip.
+- `tests/common/view/dataTableCsv.test.ts` — CSV headings, column alignment and decimals.
+- `tests/sensor/model/PascoMotionProtocol.test.ts` and `UsbMotionSensor.test.ts` — BLE/USB wire
+  envelopes, unconditional `STOP_SAMPLING` and retained in-flight `transferIn` promises.
+- `tests/memory-leak.test.ts` — WeakRef/GC regression across `MotionSensorModel`, both position
+  sources, both `*ScreenSummaryContent` classes, `GraphControlsPanel`, `PlayAreaNode`,
+  `DataTableNode` and `ConfigurableGraph` (including `expectNoListenerGrowth`).
 
-- `tests/common/model/motionMath.test.ts` — the differentiator, including its ends
-- `tests/common/model/MotionSensorModel.test.ts` — recording state machine,
-  exact sample times, dt clamp, derivative signs, and duration cap
-- `tests/common/model/SensorPositionSource.test.ts` — stream-silence watchdog
-  and zero-at-start against a mocked USB device
-- `tests/common/model/sensorMeasurement.test.ts` — range gate, zeroing, sign flip
-- `tests/common/view/dataTableCsv.test.ts` — CSV headings, alignment, decimals
-- `tests/sensor/model/PascoMotionProtocol.test.ts` — wire format, both envelopes
-- `tests/sensor/model/UsbMotionSensor.test.ts` — stream stop always sent;
-  timed-out read never costs the next answer
-- `tests/memory-leak.test.ts` — WeakRef/GC regression suite (`MotionSensorModel`,
-  plus `describeDisposalLeaks` with `keepAlive` helpers over
-  `PointerPositionSource`, `SensorPositionSource`,
-  `SimulationScreenSummaryContent`, `SensorScreenSummaryContent`,
-  `GraphControlsPanel`, `PlayAreaNode`, `DataTableNode`, and `ConfigurableGraph`,
-  and `expectNoListenerGrowth` listener-count assertions for `DataTableNode` and
-  `ConfigurableGraph`)
-
-Additional checks:
-
-- `npm run test:soak` — headless (`tests/soak/headless.soak.ts` via
-  `npm run test:soak:headless`) and browser Reset-All (`tests/soak/browser.spec.ts`
-  via `npm run test:soak:browser`) memory soaks
-- `npm run test:fuzz` (`test:fuzz:quick`, `test:fuzz:long`) — exercises real
-  construction of both screens in a browser (`tests/fuzz/fuzz.spec.ts`); run
-  `npm run test:fuzz:quick` after touching anything in the sensor path or graph
-- `npm run test:architecture` — Node test runner specs
-  (`tests/architecture.node-test.ts`, `tests/biome-plugins.node-test.ts`)
-
-CI gate: `npm run lint && npm run check && npm run check:architecture && npm run check:unused && npm run build && npm test`.
+After touching the sensor path or graph, also run `npm run test:fuzz:quick` (`tests/fuzz/fuzz.spec.ts`).

@@ -1,12 +1,14 @@
-# Model — Motion Sensor
+# Motion Sensor — Model
 
-What the sim computes, and why it computes it that way.
+What the sim computes, and why it computes it that way. Architecture and PASCO BLE/USB transport
+notes are in [implementation-notes.md](./implementation-notes.md).
 
-## The activity
+## Overview
 
-A student records their own motion — by dragging a figure with the mouse, or by
-walking in front of a PASCO Wireless Motion Sensor — and reads the result off a
-graph whose two axes they choose.
+A student records their own motion — by dragging a figure with the mouse (**Simulation** screen),
+or by walking in front of a PASCO Wireless Motion Sensor (**Motion Sensor** screen) — and reads the
+result off a configurable graph and data table whose axes they choose from position, velocity,
+acceleration and time.
 
 Nothing is integrated and nothing is simulated: the student *is* the moving
 object, and the sim's whole job is to measure position honestly and derive the
@@ -205,3 +207,23 @@ The track drawn on screen is **0–2 m**, a practical classroom walking distance
 and the walker is clamped to it for drawing only: a sign-flipped or zeroed
 reading is a real measurement that belongs on the graph and in the table even
 when it has nowhere to stand on the track.
+
+## Simplifications and assumptions
+
+- **Constant speed of sound (`344 m/s`) and host-side range gate.** Echo times convert to metres
+  with `c = 344 m/s`, and Short (`0.15–2 m`) vs Long (`0.15–4 m`) range is applied as a host-side
+  acceptance window (dropping out-of-window and zero no-echo readings rather than clamping them).
+- **Causal filter lag (`~0.1 s` per stage).** Real-time causal smoothing and trailing `0.2 s`
+  least-squares derivatives keep previously drawn samples immutable at the cost of `~0.15 s`
+  startup delay for smoothed position, `~0.30 s` for velocity and `~0.45 s` for acceleration (at
+  `20 Hz`, reading `0` until each window fills).
+- **`60 s` recording cap and `0.25 s` background-tab clamp.** Recordings stop at `60 s` (`≤ 3000`
+  samples at `50 Hz`) and clamp frame gaps above `0.25 s` so backgrounding a tab does not fabricate
+  stationary samples.
+
+## References
+
+- PASCO Scientific, *Wireless Motion Sensor (PS-3219) Manual* (`012-15196`) — ultrasonic echo
+  conversion, `0.15 m` near-field dead zone, and Short/Long target range recommendations.
+- Sibling simulation [MotionMatch](https://github.com/OpenLyceum/MotionMatch) — shared PS-3219
+  BLE/USB wire protocol.
