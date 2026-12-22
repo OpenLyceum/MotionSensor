@@ -2,6 +2,7 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
+    "lib": ["ES2026", "DOM", "DOM.Iterable"],
     "types": ["node", "vite/client", "web-bluetooth", "w3c-web-usb"]
   },
   "include": ["tests", "src/**/*.d.ts"]
