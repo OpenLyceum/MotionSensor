@@ -19,7 +19,7 @@ import {
   type TReadOnlyProperty,
 } from "scenerystack/axon";
 import { HBox, type Node, Rectangle, Text } from "scenerystack/scenery";
-import { PhetFont } from "scenerystack/scenery-phet";
+import { AccessibleDraggableOptions, PhetFont } from "scenerystack/scenery-phet";
 import { ComboBox } from "scenerystack/sun";
 import { StringManager } from "../../../i18n/StringManager.js";
 import MotionSensorColors from "../../../MotionSensorColors.js";
@@ -196,6 +196,8 @@ export class GraphControlsPanel {
    * Create the header bar (without checkbox - checkbox is now in ToolsControlPanel)
    */
   public createHeaderBar(): Rectangle {
+    const graphStrings = StringManager.getInstance().getGraphA11yStrings();
+
     // Create header bar with dynamic fill that darkens the control panel background
     const headerFillProperty = new DerivedProperty(
       [MotionSensorColors.panelBackgroundColorProperty],
@@ -213,6 +215,10 @@ export class GraphControlsPanel {
         stroke: MotionSensorColors.panelBorderColorProperty,
         lineWidth: HEADER_LINE_WIDTH,
         cursor: "grab",
+        // GraphInteractionHandler moves the graph with the arrow keys from here.
+        ...AccessibleDraggableOptions,
+        accessibleName: graphStrings.moveGraphStringProperty,
+        accessibleHelpText: graphStrings.moveGraphHelpStringProperty,
       },
     );
     // The fill darkens a global color Property, so it has to be let go of

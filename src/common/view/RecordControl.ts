@@ -20,7 +20,8 @@ import { RECORD_CONTROL_SETTINGS } from "../../MotionSensorConstants.js";
  */
 
 import { DerivedProperty, PatternStringProperty } from "scenerystack/axon";
-import { toFixed } from "scenerystack/dot";
+import { roundSymmetric, toFixed } from "scenerystack/dot";
+import { StringUtils } from "scenerystack/phetcommon";
 import { HBox, type Node, RichText, Text, VBox } from "scenerystack/scenery";
 import { PhetFont } from "scenerystack/scenery-phet";
 import { ComboBox, RectangularPushButton } from "scenerystack/sun";
@@ -33,6 +34,7 @@ import { CONTROL_PANEL_WIDTH, SAMPLE_RATE_CHOICES_HZ } from "../../MotionSensorC
 import type { MotionSensorModel } from "../model/MotionSensorModel.js";
 import { PositionSourceType } from "../model/PositionSource.js";
 import { RunState } from "../model/RunState.js";
+import { StateAnnouncer } from "../util/StateAnnouncer.js";
 
 const BUTTON_FONT = new PhetFont(RECORD_CONTROL_SETTINGS.BUTTON_FONT_SIZE);
 const LABEL_FONT = new PhetFont(RECORD_CONTROL_SETTINGS.LABEL_FONT_SIZE);
@@ -53,7 +55,17 @@ export class RecordControl extends MotionSensorPanel {
 
   /** @param listParent - where the sample-rate combo box's popup goes, above everything else */
   public constructor(model: MotionSensorModel, a11y: ScreenA11yStrings, listParent: Node) {
-    const runStrings = StringManager.getInstance().getRunStrings();
+    const strings = StringManager.getInstance();
+    const runStrings = strings.getRunStrings();
+
+    // Record and Stop hide each other, and hiding a focused button drops focus to
+    // the page. Whether one had focus is noted here, ahead of the Properties below
+    // that do the hiding; the focus is moved afterwards.
+    let runButtonHadFocus = false;
+    const noteFocus = () => {
+      runButtonHadFocus = recordButton.focused || stopButton.focused;
+    };
+    model.runStateProperty.lazyLink(noteFocus);
 
     const isRecordingProperty = new DerivedProperty([model.runStateProperty], (state) => state === RunState.RECORDING);
     const isIdleProperty = new DerivedProperty([model.runStateProperty], (state) => state !== RunState.RECORDING);
@@ -158,6 +170,20 @@ export class RecordControl extends MotionSensorPanel {
       lineWrap: CONTROL_PANEL_WIDTH - RECORD_CONTROL_SETTINGS.WAITING_TEXT_LINE_WRAP_OFFSET,
     });
 
+    // The same reading that never came, but in the middle of a recording. The
+    // Simulation screen's gaps are stalls of the page, not a sensor's doing.
+    const showReadingsLostProperty = new DerivedProperty(
+      [model.readingsLostProperty],
+      (readingsLost) => readingsLost && model.sourceType === PositionSourceType.MOTION_SENSOR,
+    );
+    const readingsLostText = new RichText(runStrings.readingsLostStringProperty, {
+      font: MESSAGE_FONT,
+      fill: MotionSensorColors.textColorProperty,
+      visibleProperty: showReadingsLostProperty,
+      align: "center",
+      lineWrap: CONTROL_PANEL_WIDTH - RECORD_CONTROL_SETTINGS.READINGS_LOST_TEXT_LINE_WRAP_OFFSET,
+    });
+
     const content = new VBox({
       align: "center",
       spacing: RECORD_CONTROL_SETTINGS.CONSTRUCTOR_SPACING,
@@ -172,6 +198,7 @@ export class RecordControl extends MotionSensorPanel {
         sampleRateRow,
         connectFirstText,
         waitingText,
+        readingsLostText,
       ],
     });
 
@@ -183,7 +210,27 @@ export class RecordControl extends MotionSensorPanel {
 
     this.sampleRateComboBox = sampleRateComboBox;
 
+    const moveFocus = () => {
+      if (runButtonHadFocus) {
+        (stopButton.visible ? stopButton : recordButton).focus();
+      }
+    };
+    model.runStateProperty.lazyLink(moveFocus);
+
+    const announcer = new StateAnnouncer(this);
+    const announceState = () => {
+      announcer.announce(this.describeState(model, a11y, showReadingsLostProperty.value));
+    };
+    model.runStateProperty.lazyLink(announceState);
+    model.awaitingFirstReadingProperty.lazyLink(announceState);
+    showReadingsLostProperty.lazyLink(announceState);
+
     this.disposeRecordControl = () => {
+      model.runStateProperty.unlink(noteFocus);
+      model.runStateProperty.unlink(moveFocus);
+      model.runStateProperty.unlink(announceState);
+      model.awaitingFirstReadingProperty.unlink(announceState);
+      showReadingsLostProperty.unlink(announceState);
       // Dispose the control subtree first while the derived Properties they link to still exist.
       content.disposeSubtree();
       for (const property of [
@@ -194,11 +241,32 @@ export class RecordControl extends MotionSensorPanel {
         elapsedProperty,
         elapsedValueProperty,
         needsSensorProperty,
+        showReadingsLostProperty,
         ...rateLabelProperties,
       ]) {
         property.dispose();
       }
     };
+  }
+
+  /** One whole sentence for what the recording is doing, as spoken when it changes. */
+  private describeState(model: MotionSensorModel, a11y: ScreenA11yStrings, readingsLost: boolean): string {
+    const strings = StringManager.getInstance();
+    switch (model.runStateProperty.value) {
+      case RunState.RECORDING:
+        if (model.awaitingFirstReadingProperty.value) {
+          return strings.getRunStrings().waitingForReadingStringProperty.value;
+        }
+        return readingsLost
+          ? strings.getRunStrings().readingsLostStringProperty.value
+          : strings.getCommonA11yStrings().recordingStringProperty.value;
+      case RunState.STOPPED:
+        return StringUtils.fillIn(a11y.currentDetails.stoppedStringProperty.value, {
+          time: roundSymmetric(model.timeProperty.value),
+        });
+      default:
+        return a11y.currentDetails.readyStringProperty.value;
+    }
   }
 
   public override dispose(): void {

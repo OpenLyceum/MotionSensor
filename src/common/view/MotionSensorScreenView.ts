@@ -37,7 +37,13 @@ import { SIM_CHECKBOX_OPTIONS } from "../../common/MotionSensorControlOptions.js
 import type { ScreenA11yStrings, SensorA11yStrings } from "../../i18n/StringManager.js";
 import { StringManager } from "../../i18n/StringManager.js";
 import MotionSensorColors from "../../MotionSensorColors.js";
-import { GRAPH_HEIGHT, GRAPH_WIDTH, MAX_GRAPH_DATA_POINTS, SCREEN_VIEW_MARGIN } from "../../MotionSensorConstants.js";
+import {
+  AXIS_SCALING,
+  GRAPH_HEIGHT,
+  GRAPH_WIDTH,
+  MAX_GRAPH_DATA_POINTS,
+  SCREEN_VIEW_MARGIN,
+} from "../../MotionSensorConstants.js";
 import type { MotionSensorModel } from "../model/MotionSensorModel.js";
 import type { SensorPositionSource } from "../model/SensorPositionSource.js";
 import { DataTableNode } from "./DataTableNode.js";
@@ -111,24 +117,28 @@ export class MotionSensorScreenView extends ScreenView {
         property: model.positionProperty,
         unit: "m",
         samples: () => model.getPositionSeries(),
+        axisScaling: AXIS_SCALING.POSITION,
       },
       {
         name: axes.velocityStringProperty,
         property: model.velocityProperty,
         unit: "m/s",
         samples: () => model.getVelocitySeries(),
+        axisScaling: AXIS_SCALING.VELOCITY,
       },
       {
         name: axes.accelerationStringProperty,
         property: model.accelerationProperty,
         unit: "m/s²",
         samples: () => model.getAccelerationSeries(),
+        axisScaling: AXIS_SCALING.ACCELERATION,
       },
       {
         name: axes.timeStringProperty,
         property: model.timeProperty,
         unit: "s",
         samples: () => model.getTimeSeries(),
+        axisScaling: AXIS_SCALING.TIME,
       },
     ];
     const timePlottable = plottableProperties[plottableProperties.length - 1] as PlottableProperty;
@@ -144,9 +154,12 @@ export class MotionSensorScreenView extends ScreenView {
       GRAPH_HEIGHT,
       comboBoxListParent,
       MAX_GRAPH_DATA_POINTS,
+      this.layoutBounds,
     );
-    graph.left = SCREEN_VIEW_MARGIN + MOTION_SENSOR_SCREEN_VIEW_SETTINGS.CONSTRUCTOR_LEFT_OFFSET;
-    graph.top = SCREEN_VIEW_MARGIN + MOTION_SENSOR_SCREEN_VIEW_SETTINGS.CONSTRUCTOR_TOP_OFFSET;
+    graph.setInitialLeftTop(
+      SCREEN_VIEW_MARGIN + MOTION_SENSOR_SCREEN_VIEW_SETTINGS.CONSTRUCTOR_LEFT_OFFSET,
+      SCREEN_VIEW_MARGIN + MOTION_SENSOR_SCREEN_VIEW_SETTINGS.CONSTRUCTOR_TOP_OFFSET,
+    );
     this.graph = graph;
     this.addChild(graph);
 
@@ -165,14 +178,16 @@ export class MotionSensorScreenView extends ScreenView {
 
     const playAreaNode = new PlayAreaNode({
       width: PLAY_AREA_WIDTH,
-      positionProperty: model.source.positionProperty,
+      // The sensor's raw distance: a zero offset or a changed sign says how to
+      // read a position, not where the student is standing.
+      positionProperty: providedOptions.sensorSource?.distanceProperty ?? model.source.positionProperty,
       ...(providedOptions.writablePositionProperty
         ? { writablePositionProperty: providedOptions.writablePositionProperty }
         : {}),
       walkerAccessibleName: a11y.controls.walkerStringProperty,
       walkerAccessibleHelpText: a11y.controls.walkerHelpStringProperty,
       ...(providedOptions.sensorSource
-        ? { hasPositionProperty: providedOptions.sensorSource.isAvailableProperty }
+        ? { hasPositionProperty: providedOptions.sensorSource.hasPositionProperty }
         : {}),
     });
     playAreaNode.left = SCREEN_VIEW_MARGIN;
@@ -248,18 +263,22 @@ export class MotionSensorScreenView extends ScreenView {
         ...(sensorPanel === null ? [] : [sensorPanel]),
         ...(sensorOptionsPanel === null ? [] : [sensorOptionsPanel]),
       ],
+      // A safety net for a long language with every message showing at once.
+      maxHeight: this.layoutBounds.height - 2 * SCREEN_VIEW_MARGIN,
       right: this.layoutBounds.maxX - SCREEN_VIEW_MARGIN,
       top: SCREEN_VIEW_MARGIN,
     });
     this.addChild(controlColumn);
 
+    // Beside the control column rather than under it: with a sensor connected and
+    // something to say, the column needs the screen's full height.
     const resetAllButton = new ResetAllButton({
       ...FLAT_RESET_ALL_BUTTON_OPTIONS,
       listener: () => {
         model.reset();
         this.reset();
       },
-      right: this.layoutBounds.maxX - SCREEN_VIEW_MARGIN,
+      right: controlColumn.left - MOTION_SENSOR_SCREEN_VIEW_SETTINGS.RESET_ALL_COLUMN_GAP,
       bottom: this.layoutBounds.maxY - SCREEN_VIEW_MARGIN,
     });
     this.addChild(resetAllButton);
@@ -277,6 +296,8 @@ export class MotionSensorScreenView extends ScreenView {
           showTableCheckbox,
           dataTable.columnAComboBox,
           dataTable.columnBComboBox,
+          dataTable.tableNode,
+          dataTable.footerNode,
           dataTable.scrollUpButton,
           dataTable.scrollDownButton,
           dataTable.downloadButton,

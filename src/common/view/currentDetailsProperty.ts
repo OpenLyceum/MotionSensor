@@ -39,6 +39,7 @@ export function createCurrentDetailsProperty(model: MotionSensorModel, a11y: Scr
     [
       model.runStateProperty,
       model.awaitingFirstReadingProperty,
+      model.readingsLostProperty,
       model.source.isAvailableProperty,
       a11y.currentDetails.readyStringProperty,
       recordingProperty,
@@ -46,8 +47,20 @@ export function createCurrentDetailsProperty(model: MotionSensorModel, a11y: Scr
       a11y.currentDetails.waitingForSensorStringProperty,
       // The visible message is already a whole sentence, so it is spoken as is.
       StringManager.getInstance().getRunStrings().waitingForReadingStringProperty,
+      StringManager.getInstance().getRunStrings().readingsLostStringProperty,
     ],
-    (state, awaitingFirstReading, available, ready, recording, stopped, waiting, waitingForReading) => {
+    (
+      state,
+      awaitingFirstReading,
+      lost,
+      available,
+      ready,
+      recording,
+      stopped,
+      waiting,
+      waitingForReading,
+      readingsLost,
+    ) => {
       // On the sensor screen, "ready to record" is untrue until something is
       // connected; say what is actually blocking instead.
       if (!available && model.sourceType === PositionSourceType.MOTION_SENSOR) {
@@ -55,7 +68,10 @@ export function createCurrentDetailsProperty(model: MotionSensorModel, a11y: Scr
       }
       switch (state) {
         case RunState.RECORDING:
-          return awaitingFirstReading ? waitingForReading : recording;
+          if (awaitingFirstReading) {
+            return waitingForReading;
+          }
+          return lost && model.sourceType === PositionSourceType.MOTION_SENSOR ? readingsLost : recording;
         case RunState.STOPPED:
           return stopped;
         default:

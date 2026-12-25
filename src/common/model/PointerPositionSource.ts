@@ -10,7 +10,7 @@
  */
 
 import { BooleanProperty, NumberProperty, type TReadOnlyProperty } from "scenerystack/axon";
-import { POSITION_RANGE_M } from "../../MotionSensorConstants.js";
+import { MOTION_SENSOR_MODEL_SETTINGS, POSITION_RANGE_M } from "../../MotionSensorConstants.js";
 import MotionSensorNamespace from "../../MotionSensorNamespace.js";
 import { PositionSourceType, type PositionSourceTypeValue, type TPositionSource } from "./PositionSource.js";
 
@@ -25,6 +25,15 @@ export class PointerPositionSource implements TPositionSource {
 
   private readonly availableProperty: BooleanProperty;
 
+  /** Always true: the walker is somewhere from the start. */
+  public readonly hasPositionProperty: BooleanProperty;
+
+  /** Seconds since startSampling, on the sim's clock. */
+  private elapsedTime = 0;
+
+  /** Whether the last step was too long to know how the walker moved during it. */
+  private hasStalled = false;
+
   public constructor() {
     this.walkerPositionProperty = new NumberProperty(INITIAL_POSITION_M, {
       range: POSITION_RANGE_M,
@@ -34,6 +43,7 @@ export class PointerPositionSource implements TPositionSource {
     // the same contract and the view never branches on source type to decide
     // whether a run may start.
     this.availableProperty = new BooleanProperty(true);
+    this.hasPositionProperty = new BooleanProperty(true);
   }
 
   public get positionProperty(): TReadOnlyProperty<number> {
@@ -45,7 +55,10 @@ export class PointerPositionSource implements TPositionSource {
   }
 
   public startSampling(): void {
-    // Pointer position is already updated directly by input listeners.
+    // Pointer position is already updated directly by input listeners; only the
+    // run's clock has to start.
+    this.elapsedTime = 0;
+    this.hasStalled = false;
   }
 
   public stopSampling(): void {
@@ -57,9 +70,21 @@ export class PointerPositionSource implements TPositionSource {
     return true;
   }
 
-  /** No-op: the walker moves only when the student moves it. */
-  public step(_dt: number): void {
-    // intentionally empty
+  /**
+   * The walker is where the pointer last put it. During a stall nobody saw where
+   * it went, so those times have no position instead of a flat line.
+   */
+  public getPositionAt(time: number): number | null | undefined {
+    if (time > this.elapsedTime + MOTION_SENSOR_MODEL_SETTINGS.TIME_EPSILON_S) {
+      return undefined;
+    }
+    return this.hasStalled ? null : this.walkerPositionProperty.value;
+  }
+
+  /** Advances the run's clock. The walker itself moves only when the student moves it. */
+  public step(dt: number): void {
+    this.elapsedTime += dt;
+    this.hasStalled = dt > MOTION_SENSOR_MODEL_SETTINGS.MAXIMUM_DT_S;
   }
 
   public reset(): void {
@@ -69,6 +94,7 @@ export class PointerPositionSource implements TPositionSource {
   public dispose(): void {
     this.walkerPositionProperty.dispose();
     this.availableProperty.dispose();
+    this.hasPositionProperty.dispose();
   }
 }
 

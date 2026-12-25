@@ -12,6 +12,13 @@ import type { MotionRangeValue } from "./PascoMotionProtocol.js";
 /** Thrown when the user dismisses the browser's device picker. Not a failure. */
 export class DeviceSelectionCancelled extends Error {}
 
+/**
+ * Called with each streamed sample.
+ * @param sampleIndex - periods of the device's own clock since its first sample,
+ *   counting any that were lost on the way
+ */
+export type StreamSampleListener = (echoTimeMicroseconds: number, sampleIndex: number) => void;
+
 export interface TMotionSensorDevice {
   readonly isConnected: boolean;
 
@@ -42,7 +49,7 @@ export interface TMotionSensorDevice {
    * so the host stops paying a round trip per reading. Present only on
    * transports that can carry the stream; callers fall back to `readEchoTime`.
    */
-  startStreaming?(periodMilliseconds: number, onSample: (echoTimeMicroseconds: number) => void): Promise<void>;
+  startStreaming?(periodMilliseconds: number, onSample: StreamSampleListener): Promise<void>;
 
   stopStreaming?(): Promise<void>;
 }

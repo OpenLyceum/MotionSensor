@@ -7,7 +7,7 @@
  * a block scope) so local strong references die when the helper returns.
  */
 
-import { BooleanProperty, Property } from "scenerystack/axon";
+import { BooleanProperty, NumberProperty, Property } from "scenerystack/axon";
 import { Node } from "scenerystack/scenery";
 import { describe, expect, it } from "vitest";
 import { MotionSensorModel } from "../src/common/model/MotionSensorModel.js";
@@ -74,6 +74,7 @@ const pointerModel = new MotionSensorModel({
 });
 const simulationModel = new SimulationModel(preferences);
 const sensorModel = new SensorModel(preferences);
+const walkerPositionProperty = new NumberProperty(1);
 const walkerNameProperty = new Property("Walker");
 const walkerHelpProperty = new Property("Drag the walker");
 const graphPlotA: PlottableProperty = { name: "Time", property: new Property(0), unit: "s" };
@@ -118,6 +119,7 @@ const dataTableLinkedProperties: readonly object[] = [
   tableStrings.emptyStringProperty,
   tableStrings.downloadStringProperty,
   tableStrings.headerPatternStringProperty,
+  tableStrings.captionStringProperty,
   pointerModel.traceChangedProperty,
   showTableProperty,
 ];
@@ -133,6 +135,8 @@ const graphLinkedProperties: readonly object[] = [
   graphA11yStrings.panRightStringProperty,
   graphA11yStrings.panUpStringProperty,
   graphA11yStrings.panDownStringProperty,
+  graphA11yStrings.moveGraphStringProperty,
+  graphA11yStrings.resizeGraphStringProperty,
 ];
 
 const createDataTable = () =>
@@ -168,11 +172,12 @@ describeDisposalLeaks([
     create: () =>
       new PlayAreaNode({
         width: 500,
-        positionProperty: pointerModel.positionProperty,
+        positionProperty: pointerModel.source.positionProperty,
+        writablePositionProperty: walkerPositionProperty,
         walkerAccessibleName: walkerNameProperty,
         walkerAccessibleHelpText: walkerHelpProperty,
       }),
-    keepAlive: () => [pointerModel, walkerNameProperty, walkerHelpProperty],
+    keepAlive: () => [pointerModel, walkerPositionProperty, walkerNameProperty, walkerHelpProperty],
   },
   {
     name: "DataTableNode",

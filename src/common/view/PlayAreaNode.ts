@@ -10,10 +10,13 @@ import { PLAY_AREA_NODE_SETTINGS } from "../../MotionSensorConstants.js";
  * the mouse version recognises the sensor version immediately.
  */
 
-import type { NumberProperty, TReadOnlyProperty } from "scenerystack/axon";
+import { DerivedProperty, Multilink, type NumberProperty, type TReadOnlyProperty } from "scenerystack/axon";
+import { toFixed, toFixedNumber } from "scenerystack/dot";
 import { Shape } from "scenerystack/kite";
+import { StringUtils } from "scenerystack/phetcommon";
 import { DragListener, KeyboardDragListener, Line, Node, Path, Rectangle, Text } from "scenerystack/scenery";
 import { PhetFont } from "scenerystack/scenery-phet";
+import { StringManager } from "../../i18n/StringManager.js";
 import MotionSensorColors from "../../MotionSensorColors.js";
 import { POSITION_RANGE_M, TRACK_HEIGHT, WALKER_HEIGHT } from "../../MotionSensorConstants.js";
 import { LinearTransform } from "./LinearTransform.js";
@@ -29,7 +32,7 @@ const GROUND_Y = TRACK_HEIGHT - 16;
 
 export type PlayAreaNodeOptions = {
   readonly width: number;
-  /** Where the figure is, in metres from the sensor. */
+  /** Where the figure is, in metres from the sensor's face. */
   readonly positionProperty: TReadOnlyProperty<number>;
   /**
    * Present only on the Simulation screen: the same property, writable, so a
@@ -42,9 +45,9 @@ export type PlayAreaNodeOptions = {
   /** Called when a drag begins, so the screen can start the run. */
   readonly onDragStart?: () => void;
   /**
-   * Whether the figure has a real position to stand at. On the sensor screen a
-   * disconnected sensor reads 0 m, which would park the figure inside the
-   * sensor and imply a measurement that was never taken.
+   * Whether the figure has a real position to stand at. On the sensor screen
+   * there is none until the first echo comes back, and drawing the figure at 0 m
+   * would park it inside the sensor and imply a measurement never taken.
    */
   readonly hasPositionProperty?: TReadOnlyProperty<boolean>;
 };
@@ -74,7 +77,7 @@ export class PlayAreaNode extends Node {
       },
     );
 
-    // Metre marks, labelled 0 through 4 — the same numbers as the chart's
+    // Metre marks, labelled 0 through 2 — the same numbers as the chart's
     // position axis, so the two halves of the screen read as one system.
     const marks = new Node();
     for (let metres = POSITION_RANGE_M.min; metres <= POSITION_RANGE_M.max; metres += 1) {
@@ -134,9 +137,8 @@ export class PlayAreaNode extends Node {
     this.children = [track, beam, ground, marks, sensorBody, this.walkerNode];
 
     const positionListener = (metres: number) => {
-      // Clamped for drawing only: a sensor reading with the sign flipped, or
-      // zeroed from the far end of the room, is a real measurement that belongs
-      // on the graph but has nowhere to stand on a 0-2 m track.
+      // Clamped for drawing only: a reading from beyond 2 m is a real measurement
+      // that belongs on the graph but has nowhere to stand on this track.
       this.walkerNode.centerX = transform.modelToViewX(POSITION_RANGE_M.constrainValue(metres));
       this.walkerNode.top = GROUND_Y - WALKER_HEIGHT;
     };
@@ -145,7 +147,27 @@ export class PlayAreaNode extends Node {
     const writable = providedOptions.writablePositionProperty;
     const listeners: { dispose(): void }[] = [];
 
+    let disposeSpokenPosition: () => void = () => undefined;
     if (writable !== undefined) {
+      // Rounded before it is filled in, so the text changes only when what it
+      // says does.
+      const spokenPositionProperty = new DerivedProperty([writable], (metres) =>
+        toFixedNumber(metres, PLAY_AREA_NODE_SETTINGS.SPOKEN_DECIMALS),
+      );
+      const patternProperty = StringManager.getInstance().getCommonA11yStrings().walkerPositionStringProperty;
+      const spokenPositionMultilink = Multilink.multilink(
+        [spokenPositionProperty, patternProperty],
+        (metres, pattern) =>
+          this.walkerNode.setSpokenPosition(
+            metres,
+            StringUtils.fillIn(pattern, { position: toFixed(metres, PLAY_AREA_NODE_SETTINGS.SPOKEN_DECIMALS) }),
+          ),
+      );
+      disposeSpokenPosition = () => {
+        spokenPositionMultilink.dispose();
+        spokenPositionProperty.dispose();
+      };
+
       const setFromViewX = (viewX: number) => {
         writable.value = POSITION_RANGE_M.constrainValue(transform.viewToModelX(viewX));
       };
@@ -178,9 +200,12 @@ export class PlayAreaNode extends Node {
 
     this.disposePlayAreaNode = () => {
       providedOptions.positionProperty.unlink(positionListener);
+      disposeSpokenPosition();
       for (const listener of listeners) {
         listener.dispose();
       }
+      // Its accessible name and help link to strings that outlive it.
+      this.walkerNode.dispose();
     };
   }
 

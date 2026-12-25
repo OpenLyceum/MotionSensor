@@ -11,10 +11,11 @@ import { GRAPH_DATA_MANAGER_SETTINGS } from "../../../MotionSensorConstants.js";
  */
 
 import type { ChartTransform, GridLineSet, LinePlot, TickLabelSet, TickMarkSet } from "scenerystack/bamboo";
-import { Range, Vector2 } from "scenerystack/dot";
+import { Bounds2, Range, Vector2 } from "scenerystack/dot";
 import { Circle, type Node } from "scenerystack/scenery";
 import MotionSensorColors from "../../../MotionSensorColors.js";
 import MotionSensorNamespace from "../../../MotionSensorNamespace.js";
+import type { AxisScaling } from "./PlottableProperty.js";
 
 // Trail dot appearance: the oldest dot in the trail is small and faint, the
 // newest large and nearly opaque, so the trail reads as a direction of travel.
@@ -22,6 +23,27 @@ const TRAIL_MIN_RADIUS: number = GRAPH_DATA_MANAGER_SETTINGS.TRAIL_MIN_RADIUS;
 const TRAIL_MAX_RADIUS: number = GRAPH_DATA_MANAGER_SETTINGS.TRAIL_MAX_RADIUS;
 const TRAIL_MIN_OPACITY: number = GRAPH_DATA_MANAGER_SETTINGS.TRAIL_MIN_OPACITY;
 const TRAIL_MAX_OPACITY: number = GRAPH_DATA_MANAGER_SETTINGS.TRAIL_MAX_OPACITY;
+
+/** Used for a quantity that does not say how its axis should behave. */
+const DEFAULT_AXIS_SCALING: AxisScaling = {
+  defaultRange: new Range(GRAPH_DATA_MANAGER_SETTINGS.DEFAULT_RANGE_MIN, GRAPH_DATA_MANAGER_SETTINGS.DEFAULT_RANGE_MAX),
+  minimumSpan: GRAPH_DATA_MANAGER_SETTINGS.DEFAULT_MINIMUM_SPAN,
+};
+
+/** Room left beyond the data on each side, as a fraction of its span. */
+const AXIS_PADDING: number = GRAPH_DATA_MANAGER_SETTINGS.AXIS_PADDING;
+
+/** The range that shows `min` to `max` with some room around it. */
+function fitRange(min: number, max: number, scaling: AxisScaling): Range {
+  const span = max - min;
+  const padding = Math.max(span * AXIS_PADDING, (scaling.minimumSpan - span) / 2);
+  const lower = min - padding;
+  const upper = max + padding;
+  if (scaling.minimum === undefined || min < scaling.minimum || lower >= scaling.minimum) {
+    return new Range(lower, upper);
+  }
+  return new Range(scaling.minimum, Math.max(max + span * AXIS_PADDING, scaling.minimum + scaling.minimumSpan));
+}
 
 /**
  * Configuration for grid lines, tick marks, and tick labels
@@ -36,7 +58,12 @@ export interface GridVisualizationConfig {
 }
 
 export class GraphDataManager {
-  private readonly dataPoints: Vector2[] = [];
+  /** The plotted points in order, with a null wherever the line is broken. Shared with the line plot. */
+  private readonly dataPoints: (Vector2 | null)[] = [];
+  /** Extent of the plotted points. */
+  private dataBounds = Bounds2.NOTHING.copy();
+  private xScaling = DEFAULT_AXIS_SCALING;
+  private yScaling = DEFAULT_AXIS_SCALING;
   private readonly maxDataPoints: number;
   private readonly chartTransform: ChartTransform;
   private readonly linePlot: LinePlot;
@@ -67,6 +94,7 @@ export class GraphDataManager {
   ) {
     this.chartTransform = chartTransform;
     this.linePlot = linePlot;
+    this.linePlot.setDataSet(this.dataPoints);
     this.trailNode = trailNode;
     this.maxDataPoints = maxDataPoints;
     this.verticalGridLineSet = gridConfig.verticalGridLineSet;
@@ -86,67 +114,62 @@ export class GraphDataManager {
     }
   }
 
-  /**
-   * Add a new data point to the graph
-   */
-  public addDataPoint(xValue: number, yValue: number): void {
-    // Skip invalid values
-    if (!(Number.isFinite(xValue) && Number.isFinite(yValue))) {
-      return;
-    }
-
-    // Add point
-    this.dataPoints.push(new Vector2(xValue, yValue));
-
-    // Remove oldest point if we exceed max
-    if (this.dataPoints.length > this.maxDataPoints) {
-      this.dataPoints.shift();
-    }
-
-    // Update the line plot
-    this.linePlot.setDataSet(this.dataPoints);
-
-    // Auto-scale the axes if we have data and user hasn't manually zoomed
-    if (this.dataPoints.length > 1 && !this.isManuallyZoomed) {
-      this.updateAxisRanges();
-    }
-
-    // Update the trail visualization
-    this.updateTrail();
+  /** Chooses how each axis scales. Takes effect at the next clear or rescale. */
+  public setAxisScaling(xScaling?: AxisScaling, yScaling?: AxisScaling): void {
+    this.xScaling = xScaling ?? DEFAULT_AXIS_SCALING;
+    this.yScaling = yScaling ?? DEFAULT_AXIS_SCALING;
   }
 
   /**
-   * Add multiple data points at once.
-   * More efficient than calling addDataPoint repeatedly.
-   * @param points - Array of {x, y} value pairs
+   * Add a new data point to the graph. A null coordinate breaks the line there.
    */
-  public addDataPoints(points: Array<{ x: number; y: number }>): void {
+  public addDataPoint(xValue: number | null, yValue: number | null): void {
+    this.addDataPoints([{ x: xValue, y: yValue }]);
+  }
+
+  /**
+   * Add several data points and redraw once. Drawing costs time in proportion to
+   * the points already there, so a whole recording must not be added one by one.
+   */
+  public addDataPoints(points: readonly { readonly x: number | null; readonly y: number | null }[]): void {
     if (points.length === 0) {
       return;
     }
 
-    // Add all valid points
     for (const { x, y } of points) {
-      if (Number.isFinite(x) && Number.isFinite(y)) {
-        this.dataPoints.push(new Vector2(x, y));
+      if (x !== null && y !== null && Number.isFinite(x) && Number.isFinite(y)) {
+        const point = new Vector2(x, y);
+        this.dataPoints.push(point);
+        this.dataBounds.addPoint(point);
+      } else {
+        this.dataPoints.push(null);
       }
     }
 
     // Remove oldest points if we exceed max
-    while (this.dataPoints.length > this.maxDataPoints) {
-      this.dataPoints.shift();
+    const excess = this.dataPoints.length - this.maxDataPoints;
+    if (excess > 0) {
+      this.dataPoints.splice(0, excess);
+      this.dataBounds = Bounds2.NOTHING.copy();
+      for (const point of this.dataPoints) {
+        if (point !== null) {
+          this.dataBounds.addPoint(point);
+        }
+      }
     }
 
-    // Update the line plot
-    this.linePlot.setDataSet(this.dataPoints);
-
-    // Auto-scale the axes if we have data and user hasn't manually zoomed
+    // Auto-scale the axes if we have data and user hasn't manually zoomed. The
+    // line redraws itself when a range changes, so it is only asked to when none did.
+    const xRange = this.chartTransform.modelXRange;
+    const yRange = this.chartTransform.modelYRange;
     if (this.dataPoints.length > 1 && !this.isManuallyZoomed) {
       this.updateAxisRanges();
+    } else {
+      this.updateTrail();
     }
-
-    // Update the trail visualization
-    this.updateTrail();
+    if (this.chartTransform.modelXRange === xRange && this.chartTransform.modelYRange === yRange) {
+      this.linePlot.update();
+    }
   }
 
   /**
@@ -154,18 +177,17 @@ export class GraphDataManager {
    */
   public clearData(): void {
     this.dataPoints.length = 0;
-    this.linePlot.setDataSet([]);
+    this.dataBounds = Bounds2.NOTHING.copy();
+    this.linePlot.update();
 
     // Reset to default ranges
-    const defaultRange = new Range(
-      GRAPH_DATA_MANAGER_SETTINGS.DEFAULT_RANGE_MIN,
-      GRAPH_DATA_MANAGER_SETTINGS.DEFAULT_RANGE_MAX,
-    );
-    this.chartTransform.setModelXRange(defaultRange);
-    this.chartTransform.setModelYRange(defaultRange);
+    const xRange = this.xScaling.defaultRange;
+    const yRange = this.yScaling.defaultRange;
+    this.chartTransform.setModelXRange(xRange);
+    this.chartTransform.setModelYRange(yRange);
 
     // Reset tick spacing
-    this.updateTickSpacing(defaultRange, defaultRange);
+    this.updateTickSpacing(xRange, yRange);
 
     // Clear trail (the dots are pooled — hide them, do not discard them)
     for (const dot of this.trailDots) {
@@ -177,42 +199,23 @@ export class GraphDataManager {
   }
 
   /**
-   * Update axis ranges to fit all data with some padding
+   * Update axis ranges to fit all data with some padding, or back to the defaults while
+   * there is no data to fit.
    */
   public updateAxisRanges(): void {
-    const firstPoint = this.dataPoints[0];
-    if (this.dataPoints.length === 0 || !firstPoint) {
-      return;
-    }
-
-    let xMin = firstPoint.x;
-    let xMax = firstPoint.x;
-    let yMin = firstPoint.y;
-    let yMax = firstPoint.y;
-
-    for (const point of this.dataPoints) {
-      xMin = Math.min(xMin, point.x);
-      xMax = Math.max(xMax, point.x);
-      yMin = Math.min(yMin, point.y);
-      yMax = Math.max(yMax, point.y);
-    }
-
-    // Add 10% padding with a minimum to ensure reasonable range sizes
-    const xSpan = xMax - xMin;
-    const ySpan = yMax - yMin;
-
-    // Use 10% padding but ensure a minimum range of 2 units
-    const xPadding = Math.max(xSpan * 0.1, (2 - xSpan) / 2, 0.1);
-    const yPadding = Math.max(ySpan * 0.1, (2 - ySpan) / 2, 0.1);
-
-    const xRange = new Range(xMin - xPadding, xMax + xPadding);
-    const yRange = new Range(yMin - yPadding, yMax + yPadding);
+    const bounds = this.dataBounds;
+    const hasData = !bounds.isEmpty();
+    const xRange = hasData ? fitRange(bounds.minX, bounds.maxX, this.xScaling) : this.xScaling.defaultRange;
+    const yRange = hasData ? fitRange(bounds.minY, bounds.maxY, this.yScaling) : this.yScaling.defaultRange;
 
     this.chartTransform.setModelXRange(xRange);
     this.chartTransform.setModelYRange(yRange);
 
     // Update tick spacing for better readability
     this.updateTickSpacing(xRange, yRange);
+
+    // The dots are placed with the ranges, so they move whenever these do.
+    this.updateTrail();
   }
 
   /**

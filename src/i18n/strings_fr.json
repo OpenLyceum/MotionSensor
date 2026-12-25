@@ -22,7 +22,8 @@
     "sampleRatePattern": "{{rate}} Hz",
     "elapsedPattern": "{{time}} s",
     "connectFirst": "Connectez un capteur pour enregistrer",
-    "waitingForReading": "En attente de la première mesure du capteur. Placez-vous devant lui, à au moins 15 cm."
+    "waitingForReading": "En attente de la première mesure du capteur. Placez-vous devant lui, à au moins 15 cm.",
+    "readingsLost": "Aucune mesure du capteur. Placez-vous devant lui, à sa portée."
   },
   "graph": {
     "vs": "selon",
@@ -41,8 +42,12 @@
     "panDown": "Déplacer vers le bas",
     "plotArea": "Zone de tracé du graphique",
     "plotAreaHelp": "Les touches fléchées déplacent le graphique. Maintenez Maj pour un déplacement lent.",
-    "xAxisChanged": "L'axe horizontal est maintenant {{property}}. Le graphique a été effacé.",
-    "yAxisChanged": "L'axe vertical est maintenant {{property}}. Le graphique a été effacé."
+    "xAxisChanged": "L'axe horizontal est maintenant {{property}}. Le graphique a été redessiné.",
+    "yAxisChanged": "L'axe vertical est maintenant {{property}}. Le graphique a été redessiné.",
+    "moveGraph": "Déplacer le graphique",
+    "moveGraphHelp": "Les touches fléchées déplacent le graphique. Maintenez Maj pour un déplacement lent.",
+    "resizeGraph": "Redimensionner le graphique",
+    "resizeGraphHelp": "Les touches fléchées changent la largeur et la hauteur. Maintenez Maj pour un changement lent."
   },
   "table": {
     "columnA": "Première colonne",
@@ -52,7 +57,8 @@
     "empty": "Aucune donnée enregistrée",
     "scrollUp": "Faire défiler le tableau vers le haut",
     "scrollDown": "Faire défiler le tableau vers le bas",
-    "headerPattern": "{{name}} ({{unit}})"
+    "headerPattern": "{{name}} ({{unit}})",
+    "caption": "Données enregistrées"
   },
   "sensor": {
     "connectBluetooth": "Connecter en Bluetooth",
@@ -63,6 +69,8 @@
     "statusConnected": "Connecté",
     "statusError": "Problème de connexion",
     "lostConnection": "Le capteur s'est déconnecté.",
+    "connectFailed": "Connexion au capteur impossible. Vérifiez qu'il est allumé et qu'il n'est pas utilisé ailleurs, puis réessayez.",
+    "notResponding": "Le capteur ne répond plus. Reconnectez-le.",
     "unavailableInsecure": "La connexion au capteur exige une page sécurisée. Ouvrez cette simulation en HTTPS, ou sur localhost.",
     "unavailableBrowser": "Ce navigateur ne peut pas se connecter au capteur. Utilisez Chrome, Edge ou Opera.",
     "rawPositionPattern": "Capteur : {{position}} m"
@@ -76,9 +84,14 @@
     "range": "Portée",
     "rangeLong": "Longue",
     "rangeShort": "Courte",
-    "offsetPattern": "Décalage de zéro : {{offset}} m"
+    "offsetPattern": "Décalage de zéro : {{offset}} m",
+    "zeroFailed": "Aucune mesure : le zéro n'a pas changé. Placez-vous devant le capteur et réessayez."
   },
   "a11y": {
+    "common": {
+      "recording": "Enregistrement en cours.",
+      "walkerPosition": "{{position}} mètres du capteur"
+    },
     "simulation": {
       "screenSummary": {
         "playArea": "La zone de jeu montre une piste avec un marcheur que vous pouvez déplacer, et un graphique du mouvement que vous enregistrez.",

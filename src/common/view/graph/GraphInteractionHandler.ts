@@ -1,4 +1,4 @@
-import { GRAPH_INTERACTION_HANDLER_SETTINGS } from "../../../MotionSensorConstants.js";
+import { GRAPH_CONTROLS_PANEL_SETTINGS, GRAPH_INTERACTION_HANDLER_SETTINGS } from "../../../MotionSensorConstants.js";
 /**
  * GraphInteractionHandler.ts
  *
@@ -15,15 +15,18 @@ import { GRAPH_INTERACTION_HANDLER_SETTINGS } from "../../../MotionSensorConstan
 
 import type { BooleanProperty } from "scenerystack/axon";
 import type { ChartRectangle, ChartTransform, TickLabelSet } from "scenerystack/bamboo";
-import { Range, Vector2 } from "scenerystack/dot";
+import { type Bounds2, Range, Vector2 } from "scenerystack/dot";
 import {
   DragListener,
+  KeyboardDragListener,
   type Node,
   type Pointer,
   Rectangle,
   RichDragListener,
   type TInputListener,
 } from "scenerystack/scenery";
+import { AccessibleDraggableOptions } from "scenerystack/scenery-phet";
+import { StringManager } from "../../../i18n/StringManager.js";
 import MotionSensorColors from "../../../MotionSensorColors.js";
 import MotionSensorNamespace from "../../../MotionSensorNamespace.js";
 import type { GraphDataManager } from "./GraphDataManager.js";
@@ -65,6 +68,9 @@ export interface GraphDimensions {
   height: number;
 }
 
+/** Index of the bottom-right corner in the list of resize handles. */
+const BOTTOM_RIGHT_CORNER = 3;
+
 export class GraphInteractionHandler {
   private readonly chartTransform: ChartTransform;
   private readonly chartRectangle: ChartRectangle;
@@ -80,6 +86,8 @@ export class GraphInteractionHandler {
   private readonly resizeHandles: Rectangle[] = [];
   private readonly isResizingProperty: BooleanProperty;
   private readonly onResize: (width: number, height: number) => void;
+  /** Where the header bar must stay, in the graph's parent coordinates, or null for anywhere. */
+  private readonly dragBounds: Bounds2 | null;
 
   // For axis controls
   private readonly xAxisInteractionRegion: Rectangle;
@@ -99,6 +107,7 @@ export class GraphInteractionHandler {
     uiElements: GraphUIElements,
     dimensions: GraphDimensions,
     onResize: (width: number, height: number) => void,
+    dragBounds: Bounds2 | null,
   ) {
     this.chartTransform = chartConfig.chartTransform;
     this.chartRectangle = chartConfig.chartRectangle;
@@ -112,6 +121,7 @@ export class GraphInteractionHandler {
     this.graphWidth = dimensions.width;
     this.graphHeight = dimensions.height;
     this.onResize = onResize;
+    this.dragBounds = dragBounds;
   }
 
   /**
@@ -151,6 +161,16 @@ export class GraphInteractionHandler {
       handle.dispose();
     }
     this.resizeHandles.length = 0;
+  }
+
+  /** The model x under a point in the plot, for a given range rather than the current one. */
+  private viewToModelX(viewX: number, range: Range): number {
+    return range.min + (viewX / this.graphWidth) * range.getLength();
+  }
+
+  /** The model y under a point in the plot, for a given range rather than the current one. */
+  private viewToModelY(viewY: number, range: Range): number {
+    return range.max - (viewY / this.graphHeight) * range.getLength();
   }
 
   /**
@@ -197,25 +217,25 @@ export class GraphInteractionHandler {
    * Setup pan controls using drag
    */
   private setupPanControls(): void {
-    let dragStartModelPoint: Vector2 | null = null;
+    let dragStartViewPoint: Vector2 | null = null;
     let dragStartXRange: Range | null = null;
     let dragStartYRange: Range | null = null;
 
     const dragListener = new RichDragListener({
       dragListenerOptions: {
         start: (event) => {
-          const viewPoint = this.chartRectangle.globalToLocalPoint(event.pointer.point);
-          dragStartModelPoint = this.chartTransform.viewToModelPosition(viewPoint);
+          dragStartViewPoint = this.chartRectangle.globalToLocalPoint(event.pointer.point);
           dragStartXRange = this.chartTransform.modelXRange.copy();
           dragStartYRange = this.chartTransform.modelYRange.copy();
           this.dataManager.setManuallyZoomed(true);
         },
         drag: (event) => {
-          if (dragStartModelPoint && dragStartXRange && dragStartYRange) {
+          if (dragStartViewPoint && dragStartXRange && dragStartYRange) {
+            // Scaled by the ranges from the start of the drag: the current ones
+            // have already moved with it.
             const viewPoint = this.chartRectangle.globalToLocalPoint(event.pointer.point);
-            const currentModelPoint = this.chartTransform.viewToModelPosition(viewPoint);
-            const deltaX = dragStartModelPoint.x - currentModelPoint.x;
-            const deltaY = dragStartModelPoint.y - currentModelPoint.y;
+            const deltaX = ((dragStartViewPoint.x - viewPoint.x) * dragStartXRange.getLength()) / this.graphWidth;
+            const deltaY = ((viewPoint.y - dragStartViewPoint.y) * dragStartYRange.getLength()) / this.graphHeight;
             const newXRange = new Range(dragStartXRange.min + deltaX, dragStartXRange.max + deltaX);
             const newYRange = new Range(dragStartYRange.min + deltaY, dragStartYRange.max + deltaY);
             this.chartTransform.setModelXRange(newXRange);
@@ -225,7 +245,7 @@ export class GraphInteractionHandler {
           }
         },
         end: () => {
-          dragStartModelPoint = null;
+          dragStartViewPoint = null;
           dragStartXRange = null;
           dragStartYRange = null;
         },
@@ -241,8 +261,10 @@ export class GraphInteractionHandler {
           const yRange = this.chartTransform.modelYRange;
           const viewW = Math.max(1, this.graphWidth);
           const viewH = Math.max(1, this.graphHeight);
-          const deltaX = (-listener.modelDelta.x * xRange.getLength()) / viewW;
-          const deltaY = (listener.modelDelta.y * yRange.getLength()) / viewH;
+          // An arrow key shows more of the graph on its own side, like the pan
+          // button with the same arrow.
+          const deltaX = (listener.modelDelta.x * xRange.getLength()) / viewW;
+          const deltaY = (-listener.modelDelta.y * yRange.getLength()) / viewH;
           const newXRange = new Range(xRange.min + deltaX, xRange.max + deltaX);
           const newYRange = new Range(yRange.min + deltaY, yRange.max + deltaY);
           this.chartTransform.setModelXRange(newXRange);
@@ -315,8 +337,11 @@ export class GraphInteractionHandler {
             const zoomFactor =
               initialDistance / Math.max(currentDistance, GRAPH_INTERACTION_HANDLER_SETTINGS.MIN_PINCH_DISTANCE);
 
-            // Convert initial midpoint to model coordinates
-            const initialModelCenter = this.chartTransform.viewToModelPosition(initialMidpoint);
+            // The model point under the midpoint when the pinch began
+            const initialModelCenter = new Vector2(
+              this.viewToModelX(initialMidpoint.x, initialXRange),
+              this.viewToModelY(initialMidpoint.y, initialYRange),
+            );
 
             // Calculate new ranges centered on the initial midpoint
             const xMin = initialModelCenter.x - (initialModelCenter.x - initialXRange.min) * zoomFactor;
@@ -382,12 +407,12 @@ export class GraphInteractionHandler {
     this.attach(this.yAxisInteractionRegion, {
       down: (event) => {
         if (event.pointer.type === "touch") {
-          const globalPoint = event.pointer.point;
-          activePointers.set(event.pointer, globalPoint);
+          const localPoint = this.chartRectangle.globalToLocalPoint(event.pointer.point);
+          activePointers.set(event.pointer, localPoint);
 
           if (activePointers.size === 1) {
             // Single touch - prepare for vertical pan
-            singleTouchStartY = globalPoint.y;
+            singleTouchStartY = localPoint.y;
             initialYRange = this.chartTransform.modelYRange.copy();
             this.dataManager.setManuallyZoomed(true);
           } else if (activePointers.size === 2) {
@@ -408,12 +433,12 @@ export class GraphInteractionHandler {
 
       move: (event) => {
         if (event.pointer.type === "touch" && activePointers.has(event.pointer)) {
-          const globalPoint = event.pointer.point;
-          activePointers.set(event.pointer, globalPoint);
+          const localPoint = this.chartRectangle.globalToLocalPoint(event.pointer.point);
+          activePointers.set(event.pointer, localPoint);
 
           if (activePointers.size === 1 && singleTouchStartY !== null && initialYRange) {
             // Single touch - vertical pan
-            const deltaY = globalPoint.y - singleTouchStartY;
+            const deltaY = localPoint.y - singleTouchStartY;
 
             // Convert delta to model coordinates
             const modelDeltaY = deltaY * (initialYRange.getLength() / this.graphHeight);
@@ -437,10 +462,8 @@ export class GraphInteractionHandler {
             const zoomFactor =
               initialYDistance / Math.max(currentYDistance, GRAPH_INTERACTION_HANDLER_SETTINGS.MIN_PINCH_DISTANCE);
 
-            // Convert initial midpoint Y to model coordinates
-            const viewMidpoint = new Vector2(this.graphWidth / 2, initialYMidpoint);
-            const localMidpoint = this.chartRectangle.globalToLocalPoint(viewMidpoint);
-            const modelMidpointY = this.chartTransform.viewToModelPosition(localMidpoint).y;
+            // The model value under the midpoint when the pinch began
+            const modelMidpointY = this.viewToModelY(initialYMidpoint, initialYRange);
 
             // Calculate new Y range centered on the midpoint
             const yMin = modelMidpointY - (modelMidpointY - initialYRange.min) * zoomFactor;
@@ -489,14 +512,14 @@ export class GraphInteractionHandler {
 
     const mouseDragListener = new DragListener({
       start: (event) => {
-        mouseDragStartY = event.pointer.point.y;
+        mouseDragStartY = this.chartRectangle.globalToLocalPoint(event.pointer.point).y;
         mouseDragInitialYRange = this.chartTransform.modelYRange.copy();
         this.dataManager.setManuallyZoomed(true);
       },
 
       drag: (event) => {
         if (mouseDragStartY !== null && mouseDragInitialYRange) {
-          const deltaY = event.pointer.point.y - mouseDragStartY;
+          const deltaY = this.chartRectangle.globalToLocalPoint(event.pointer.point).y - mouseDragStartY;
 
           // Convert delta to model coordinates
           const modelDeltaY = deltaY * (mouseDragInitialYRange.getLength() / this.graphHeight);
@@ -534,12 +557,9 @@ export class GraphInteractionHandler {
         }
 
         // Get mouse position on Y-axis
-        const mouseY = event.pointer.point.y;
-        const viewMidpoint = new Vector2(this.graphWidth / 2, mouseY);
-        const localMidpoint = this.chartRectangle.globalToLocalPoint(viewMidpoint);
-        const modelCenterY = this.chartTransform.viewToModelPosition(localMidpoint).y;
-
         const currentRange = this.chartTransform.modelYRange;
+        const localY = this.chartRectangle.globalToLocalPoint(event.pointer.point).y;
+        const modelCenterY = this.viewToModelY(localY, currentRange);
 
         // Zoom in or out on Y-axis only
         const zoomFactor = delta < 0 ? this.zoomFactor : 1 / this.zoomFactor;
@@ -573,12 +593,12 @@ export class GraphInteractionHandler {
     this.attach(this.xAxisInteractionRegion, {
       down: (event) => {
         if (event.pointer.type === "touch") {
-          const globalPoint = event.pointer.point;
-          activePointers.set(event.pointer, globalPoint);
+          const localPoint = this.chartRectangle.globalToLocalPoint(event.pointer.point);
+          activePointers.set(event.pointer, localPoint);
 
           if (activePointers.size === 1) {
             // Single touch - prepare for horizontal pan
-            singleTouchStartX = globalPoint.x;
+            singleTouchStartX = localPoint.x;
             initialXRange = this.chartTransform.modelXRange.copy();
             this.dataManager.setManuallyZoomed(true);
           } else if (activePointers.size === 2) {
@@ -599,12 +619,12 @@ export class GraphInteractionHandler {
 
       move: (event) => {
         if (event.pointer.type === "touch" && activePointers.has(event.pointer)) {
-          const globalPoint = event.pointer.point;
-          activePointers.set(event.pointer, globalPoint);
+          const localPoint = this.chartRectangle.globalToLocalPoint(event.pointer.point);
+          activePointers.set(event.pointer, localPoint);
 
           if (activePointers.size === 1 && singleTouchStartX !== null && initialXRange) {
             // Single touch - horizontal pan
-            const deltaX = globalPoint.x - singleTouchStartX;
+            const deltaX = localPoint.x - singleTouchStartX;
 
             // Convert delta to model coordinates
             const modelDeltaX = -deltaX * (initialXRange.getLength() / this.graphWidth);
@@ -628,10 +648,8 @@ export class GraphInteractionHandler {
             const zoomFactor =
               initialXDistance / Math.max(currentXDistance, GRAPH_INTERACTION_HANDLER_SETTINGS.MIN_PINCH_DISTANCE);
 
-            // Convert initial midpoint X to model coordinates
-            const viewMidpoint = new Vector2(initialXMidpoint, this.graphHeight / 2);
-            const localMidpoint = this.chartRectangle.globalToLocalPoint(viewMidpoint);
-            const modelMidpointX = this.chartTransform.viewToModelPosition(localMidpoint).x;
+            // The model value under the midpoint when the pinch began
+            const modelMidpointX = this.viewToModelX(initialXMidpoint, initialXRange);
 
             // Calculate new X range centered on the midpoint
             const xMin = modelMidpointX - (modelMidpointX - initialXRange.min) * zoomFactor;
@@ -680,14 +698,14 @@ export class GraphInteractionHandler {
 
     const mouseDragListener = new DragListener({
       start: (event) => {
-        mouseDragStartX = event.pointer.point.x;
+        mouseDragStartX = this.chartRectangle.globalToLocalPoint(event.pointer.point).x;
         mouseDragInitialXRange = this.chartTransform.modelXRange.copy();
         this.dataManager.setManuallyZoomed(true);
       },
 
       drag: (event) => {
         if (mouseDragStartX !== null && mouseDragInitialXRange) {
-          const deltaX = event.pointer.point.x - mouseDragStartX;
+          const deltaX = this.chartRectangle.globalToLocalPoint(event.pointer.point).x - mouseDragStartX;
 
           // Convert delta to model coordinates
           const modelDeltaX = -deltaX * (mouseDragInitialXRange.getLength() / this.graphWidth);
@@ -725,12 +743,9 @@ export class GraphInteractionHandler {
         }
 
         // Get mouse position on X-axis
-        const mouseX = event.pointer.point.x;
-        const viewMidpoint = new Vector2(mouseX, this.graphHeight / 2);
-        const localMidpoint = this.chartRectangle.globalToLocalPoint(viewMidpoint);
-        const modelCenterX = this.chartTransform.viewToModelPosition(localMidpoint).x;
-
         const currentRange = this.chartTransform.modelXRange;
+        const localX = this.chartRectangle.globalToLocalPoint(event.pointer.point).x;
+        const modelCenterX = this.viewToModelX(localX, currentRange);
 
         // Zoom in or out on X-axis only
         const zoomFactor = delta < 0 ? this.zoomFactor : 1 / this.zoomFactor;
@@ -753,34 +768,52 @@ export class GraphInteractionHandler {
    * Setup drag functionality for the header bar to move the entire graph
    */
   private setupHeaderDrag(): void {
-    let dragStartPosition: Vector2 | null = null;
-    let dragStartPointerPoint: Vector2 | null = null;
+    // From the pointer to the graph's origin, in the parent's coordinates, so the
+    // graph stays under the pointer whatever size the window is.
+    let grabOffset: Vector2 | null = null;
 
-    const dragListener = new DragListener({
-      start: (event) => {
-        // Record the starting position of the graph and pointer
-        dragStartPosition = new Vector2(this.graphNode.x, this.graphNode.y);
-        dragStartPointerPoint = event.pointer.point.copy();
-        this.isDraggingProperty.value = true;
+    const dragListener = new RichDragListener({
+      dragListenerOptions: {
+        start: (event) => {
+          grabOffset = this.graphNode.translation.minus(this.graphNode.globalToParentPoint(event.pointer.point));
+          this.isDraggingProperty.value = true;
+        },
+        drag: (event) => {
+          if (grabOffset) {
+            this.moveGraphTo(this.graphNode.globalToParentPoint(event.pointer.point).plus(grabOffset));
+          }
+        },
+        end: () => {
+          grabOffset = null;
+          this.isDraggingProperty.value = false;
+        },
       },
-
-      drag: (event) => {
-        if (dragStartPosition && dragStartPointerPoint) {
-          // Move the entire graph node
-          const delta = event.pointer.point.minus(dragStartPointerPoint);
-          this.graphNode.x = dragStartPosition.x + delta.x;
-          this.graphNode.y = dragStartPosition.y + delta.y;
-        }
-      },
-
-      end: () => {
-        dragStartPosition = null;
-        dragStartPointerPoint = null;
-        this.isDraggingProperty.value = false;
+      keyboardDragListenerOptions: {
+        dragSpeed: GRAPH_INTERACTION_HANDLER_SETTINGS.KEYBOARD_DRAG_SPEED,
+        shiftDragSpeed: GRAPH_INTERACTION_HANDLER_SETTINGS.KEYBOARD_SHIFT_DRAG_SPEED,
+        drag: (_event, listener) => {
+          this.moveGraphTo(this.graphNode.translation.plus(listener.modelDelta));
+        },
       },
     });
 
     this.attach(this.headerBar, dragListener);
+  }
+
+  /** Moves the graph as near to `position` as keeps its header bar inside the drag bounds. */
+  private moveGraphTo(position: Vector2): void {
+    const bounds = this.dragBounds;
+    if (bounds === null) {
+      this.graphNode.translation = position;
+      return;
+    }
+    // The header sits above the graph's origin and is as wide as the plot.
+    const maximumX = Math.max(bounds.minX, bounds.maxX - this.graphWidth);
+    const minimumY = bounds.minY + GRAPH_CONTROLS_PANEL_SETTINGS.HEADER_HEIGHT;
+    this.graphNode.translation = new Vector2(
+      Math.min(Math.max(position.x, bounds.minX), maximumX),
+      Math.min(Math.max(position.y, minimumY), bounds.maxY),
+    );
   }
 
   /**
@@ -789,6 +822,8 @@ export class GraphInteractionHandler {
   public createResizeHandles(): Rectangle[] {
     const handleSize: number = GRAPH_INTERACTION_HANDLER_SETTINGS.HANDLE_SIZE;
     const handleOffset: number = GRAPH_INTERACTION_HANDLER_SETTINGS.HANDLE_OFFSET; // Center the handle on the corner
+
+    const graphStrings = StringManager.getInstance().getGraphA11yStrings();
 
     // Define corner positions and cursors
     const corners = [
@@ -811,6 +846,13 @@ export class GraphInteractionHandler {
           stroke: MotionSensorColors.panelBorderColorProperty,
           lineWidth: GRAPH_INTERACTION_HANDLER_SETTINGS.HANDLE_LINE_WIDTH,
           cursor: corner.cursor,
+          ...(index === BOTTOM_RIGHT_CORNER
+            ? {
+                ...AccessibleDraggableOptions,
+                accessibleName: graphStrings.resizeGraphStringProperty,
+                accessibleHelpText: graphStrings.resizeGraphHelpStringProperty,
+              }
+            : {}),
         },
       );
 
@@ -841,7 +883,7 @@ export class GraphInteractionHandler {
           x: this.graphNode.x,
           y: this.graphNode.y,
         };
-        dragStartPointerPoint = event.pointer.point.copy();
+        dragStartPointerPoint = this.graphNode.globalToParentPoint(event.pointer.point);
         this.isResizingProperty.value = true;
       },
 
@@ -850,7 +892,8 @@ export class GraphInteractionHandler {
           return;
         }
 
-        const delta = event.pointer.point.minus(dragStartPointerPoint);
+        // The parent does not move with the graph, so its coordinates measure the drag.
+        const delta = this.graphNode.globalToParentPoint(event.pointer.point).minus(dragStartPointerPoint);
         let newWidth = dragStartGraphBounds.width;
         let newHeight = dragStartGraphBounds.height;
         let deltaX = 0;
@@ -898,10 +941,29 @@ export class GraphInteractionHandler {
         dragStartGraphBounds = null;
         dragStartPointerPoint = null;
         this.isResizingProperty.value = false;
+        // A top corner can carry the header out of reach.
+        this.moveGraphTo(this.graphNode.translation);
       },
     });
 
     this.attach(handle, dragListener);
+
+    // One corner is enough for the keyboard; four stops would only slow it down.
+    if (cornerIndex === BOTTOM_RIGHT_CORNER) {
+      this.attach(
+        handle,
+        new KeyboardDragListener({
+          dragSpeed: GRAPH_INTERACTION_HANDLER_SETTINGS.KEYBOARD_DRAG_SPEED,
+          shiftDragSpeed: GRAPH_INTERACTION_HANDLER_SETTINGS.KEYBOARD_SHIFT_DRAG_SPEED,
+          drag: (_event, listener) => {
+            this.onResize(
+              Math.max(GRAPH_INTERACTION_HANDLER_SETTINGS.MIN_WIDTH, this.graphWidth + listener.modelDelta.x),
+              Math.max(GRAPH_INTERACTION_HANDLER_SETTINGS.MIN_HEIGHT, this.graphHeight + listener.modelDelta.y),
+            );
+          },
+        }),
+      );
+    }
   }
 
   /**
@@ -943,12 +1005,9 @@ export class GraphInteractionHandler {
    * Zoom the graph by a given factor, centered on a point
    * @param factor - Zoom factor (>1 zooms in, <1 zooms out)
    * @param centerPoint - Point to zoom around (in view coordinates)
-   * @param setManualFlag - Whether to set the manual zoom flag (default: true)
    */
-  private zoom(factor: number, centerPoint: Vector2, setManualFlag: boolean = true): void {
-    if (setManualFlag) {
-      this.dataManager.setManuallyZoomed(true);
-    }
+  private zoom(factor: number, centerPoint: Vector2): void {
+    this.dataManager.setManuallyZoomed(true);
 
     const currentXRange = this.chartTransform.modelXRange;
     const currentYRange = this.chartTransform.modelYRange;
@@ -979,40 +1038,36 @@ export class GraphInteractionHandler {
   /**
    * Reset zoom to auto-scale mode
    */
-  private resetZoom(): void {
+  public resetZoom(): void {
     this.dataManager.setManuallyZoomed(false);
 
-    // Recalculate axis ranges based on current data
-    if (this.dataManager.getDataPointCount() > 1) {
-      this.dataManager.updateAxisRanges();
-    }
+    this.dataManager.updateAxisRanges();
   }
 
   /**
-   * Zoom in centered on the graph
-   * Note: Does not disable auto-rescaling, allowing the graph to continue adjusting to new data
+   * Zoom in centered on the graph. Like every zoom and pan, this stops automatic
+   * scaling until the graph is rescaled, or new data would undo it at once.
    */
   public zoomIn(): void {
     // Zoom centered on the middle of the chart
     const centerPoint = new Vector2(this.graphWidth / 2, this.graphHeight / 2);
-    this.zoom(this.zoomFactor, centerPoint, false);
+    this.zoom(this.zoomFactor, centerPoint);
   }
 
   /**
    * Zoom out centered on the graph
-   * Note: Does not disable auto-rescaling, allowing the graph to continue adjusting to new data
    */
   public zoomOut(): void {
     // Zoom out centered on the middle of the chart
     const centerPoint = new Vector2(this.graphWidth / 2, this.graphHeight / 2);
-    this.zoom(1 / this.zoomFactor, centerPoint, false);
+    this.zoom(1 / this.zoomFactor, centerPoint);
   }
 
   /**
    * Pan the graph in a given direction by 10% of the current range
-   * Note: Does not disable auto-rescaling, allowing the graph to continue adjusting to new data
    */
   public pan(direction: "left" | "right" | "up" | "down"): void {
+    this.dataManager.setManuallyZoomed(true);
     const currentXRange = this.chartTransform.modelXRange;
     const currentYRange = this.chartTransform.modelYRange;
 

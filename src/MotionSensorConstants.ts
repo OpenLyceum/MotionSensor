@@ -72,7 +72,7 @@ export const MAX_GRAPH_DATA_POINTS = 3200;
  * The list is bounded at both ends for physical reasons: below 5 Hz a walk is
  * too coarsely sampled for the derivative chain to mean anything, and above
  * 50 Hz the sensor cannot answer every tick — one BLE round trip takes tens of
- * milliseconds — so the trace would repeat stale readings.
+ * milliseconds — so the extra samples would only be interpolated.
  */
 export const SAMPLE_RATE_CHOICES_HZ: readonly number[] = [5, 10, 20, 50];
 
@@ -92,12 +92,15 @@ export const DEFAULT_SAMPLE_PERIOD_S = 1 / DEFAULT_SAMPLE_RATE_HZ;
  * Span of the trailing windows used to smooth position and to differentiate it
  * into velocity, and velocity into acceleration — expressed in seconds rather
  * than in samples, because the sample rate is now a student's choice. Short
- * enough to follow a real turnaround, long enough to suppress sensor jitter, and
- * the same physical smoothing at 5 Hz as at 50 Hz.
+ * enough to follow a real turnaround and long enough to suppress sensor jitter.
+ * At 5 Hz {@link MINIMUM_WINDOW_SAMPLES} makes the window longer than this.
  */
 const DERIVATIVE_WINDOW_S = 0.2;
 
-/** Fewest samples a window may span, so a slow rate still fits a straight line. */
+/**
+ * Fewest samples a window may span, so a slow rate still fits a straight line.
+ * At 5 Hz three samples cover 0.4 s from first to last, twice the lag of 10 Hz.
+ */
 const MINIMUM_WINDOW_SAMPLES = 3;
 
 /** Samples spanning {@link DERIVATIVE_WINDOW_S} at `sampleRateHz`, never below {@link MINIMUM_WINDOW_SAMPLES}. */
@@ -110,8 +113,8 @@ export function windowSamplesForRate(sampleRateHz: number): number {
 /**
  * Range of the walking track, in metres. Although the PS-3219 can measure
  * farther, 2 m is a practical maximum walking distance for a classroom
- * activity. The graph scales its own axes to the data; this bounds the track and
- * clamps the sensor, it is not an axis range.
+ * activity. This bounds the track and the walker drawn on it, not the sensor's
+ * readings; the graph scales its axes to the data.
  */
 export const POSITION_RANGE_M = new Range(0, 2);
 
@@ -140,8 +143,8 @@ export const SENSOR_REPORTED_RANGE_M = new Range(-LONG_RANGE_MAXIMUM_M, LONG_RAN
 /**
  * How often the Motion Sensor screen asks the device for a position, in
  * milliseconds. Faster than the sample period at every rate up to 20 Hz, so a
- * fresh reading is waiting when the model's fixed clock takes its sample; at
- * 50 Hz the link is the limit and some samples repeat the previous reading.
+ * reading falls near every sample; at 50 Hz the link is the limit and some samples
+ * are interpolated between the same two readings.
  */
 export const DEFAULT_POLL_INTERVAL_MS = 40;
 
@@ -210,10 +213,22 @@ export const MOTION_SENSOR_SCREEN_ICONS_SETTINGS = {
 
 /** Settings for common/model/MotionSensorModel.ts. */
 export const MOTION_SENSOR_MODEL_SETTINGS = {
-  /** A dt larger than this is a tab that was backgrounded, not a slow frame. Clamping stops the accumulator from firing hundreds of catch-up samples and recording a flat line for time the student was not actually there for. */
+  /** A step longer than this (s) is a stall, not a slow frame: nobody saw how the walker moved during it, so its samples are gaps. */
   MAXIMUM_DT_S: 0.25,
-  /** Slack for the accumulator comparison. A whole number of period-sized ticks does not sum to a whole number in binary, and without this the loop would occasionally hold a sample back for one extra frame. */
+  /** Slack (s) when comparing a sample time with the clock. A whole number of period-sized ticks does not sum to a whole number in binary, and without this a sample would occasionally be held back for one extra frame. */
   TIME_EPSILON_S: 1e-9,
+} as const;
+
+/** Settings for common/model/ReadingTimeline.ts. */
+export const READING_TIMELINE_SETTINGS = {
+  /** Longest time (ms) between two readings that may be bridged by a straight line. Covers a few missed echoes; anything longer is a gap in the recording. */
+  MAXIMUM_BRIDGE_MS: 300,
+  /** The same limit in sample periods, so a period raised with `?pollIntervalMs=` does not read as a string of gaps. */
+  MAXIMUM_BRIDGE_PERIODS: 3,
+  /** Fraction of each arrival's timing error that moves the estimate of the device clock. Small enough to average out transport jitter, large enough to follow a drifting clock. */
+  STREAM_CLOCK_GAIN: 0.05,
+  /** An arrival farther (ms) than this from its expected time means the count was lost, and restarts the estimate. */
+  STREAM_CLOCK_TOLERANCE_MS: 100,
 } as const;
 
 /** Settings for common/model/SensorPositionSource.ts. */
@@ -222,12 +237,32 @@ export const SENSOR_POSITION_SOURCE_SETTINGS = {
   STREAM_SILENCE_TIMEOUT_MS: 1000,
   /** Sample periods of silence tolerated, so a period raised with `?pollIntervalMs=` is not mistaken for a dead stream. */
   STREAM_SILENCE_PERIODS: 5,
+  /** One-shot reads tried before "Zero Sensor Now" reports that there is no reading (count). A single missed echo is common. */
+  ZERO_NOW_ATTEMPTS: 3,
 } as const;
 
 /** Settings for common/util/GraphAnnouncer.ts. */
 export const GRAPH_ANNOUNCER_SETTINGS = {
   /** Milliseconds of quiet required before an axis change is spoken. Long enough to swallow a run of rapid selections, short enough not to feel laggy. */
   GRAPH_CHANGE_ANNOUNCEMENT_DELAY: 200,
+} as const;
+
+/** Settings for common/util/StateAnnouncer.ts. */
+export const STATE_ANNOUNCER_SETTINGS = {
+  /** Time (ms) a message must stand before it is spoken, so states only passed through are not. */
+  STABLE_DELAY_MS: 200,
+} as const;
+
+/** How each quantity's axis behaves on the graph. See {@link AxisScaling}. */
+export const AXIS_SCALING = {
+  /** The walking track when empty; no closer than 20 cm, where the sensor's millimetre steps start to show. */
+  POSITION: { defaultRange: POSITION_RANGE_M, minimumSpan: 0.2 },
+  /** Metres per second. */
+  VELOCITY: { defaultRange: new Range(-1, 1), minimumSpan: 0.4 },
+  /** Metres per second squared. */
+  ACCELERATION: { defaultRange: new Range(-2, 2), minimumSpan: 1 },
+  /** Seconds. A recording has no time before zero. */
+  TIME: { defaultRange: new Range(0, 10), minimumSpan: 1, minimum: 0 },
 } as const;
 
 /** Settings for common/view/DataTableNode.ts. */
@@ -295,7 +330,9 @@ export const MOTION_SENSOR_SCREEN_VIEW_SETTINGS = {
   /** View control spacing (px). */
   VIEW_CONTROL_SPACING: 7,
   /** Control column spacing (px). */
-  CONTROL_COLUMN_SPACING: 14,
+  CONTROL_COLUMN_SPACING: 10,
+  /** Gap between Reset All and the control column to its right (px). */
+  RESET_ALL_COLUMN_GAP: 20,
   /** Create checkbox max width (px). */
   CREATE_CHECKBOX_MAX_WIDTH: 300,
 } as const;
@@ -306,7 +343,9 @@ export const PLAY_AREA_NODE_SETTINGS = {
   SENSOR_BODY_Y_OFFSET: 14, // px
 
   /** Tick label font size (px). */
-  TICK_LABEL_FONT_SIZE: 10,
+  TICK_LABEL_FONT_SIZE: 12,
+  /** Decimals of the spoken position (digits); a centimetre is as fine as a walker is placed. */
+  SPOKEN_DECIMALS: 2,
   /** Pixels reserved at each end so the figure stays on the track at either limit. */
   EDGE_INSET: 26,
   /** Track corner x (px). */
@@ -333,6 +372,7 @@ export const RECORD_CONTROL_SETTINGS = {
   ELAPSED_TEXT_MAX_WIDTH_OFFSET: 40, // px
   CONNECT_FIRST_TEXT_LINE_WRAP_OFFSET: 40, // px
   WAITING_TEXT_LINE_WRAP_OFFSET: 40, // px
+  READINGS_LOST_TEXT_LINE_WRAP_OFFSET: 40, // px
 
   /** Button font size (px). */
   BUTTON_FONT_SIZE: 15,
@@ -359,6 +399,7 @@ export const SENSOR_OPTIONS_PANEL_SETTINGS = {
   CHANGE_SIGN_CHECKBOX_MAX_WIDTH_OFFSET: 60, // px
   ZERO_AT_START_CHECKBOX_MAX_WIDTH_OFFSET: 60, // px
   OFFSET_TEXT_MAX_WIDTH_OFFSET: 40, // px
+  ZERO_FAILED_TEXT_LINE_WRAP_OFFSET: 40, // px
   CONSTRUCTOR_MAX_WIDTH_OFFSET: 40, // px
 
   ITEM_4_SPACING: 6, // px
@@ -509,6 +550,10 @@ export const GRAPH_DATA_MANAGER_SETTINGS = {
   DEFAULT_RANGE_MIN: -10,
   /** Default range max (control/model units). */
   DEFAULT_RANGE_MAX: 10,
+  /** Shortest automatic range for a quantity that names none of its own (control/model units). */
+  DEFAULT_MINIMUM_SPAN: 2,
+  /** Room left beyond the data on each side, as a fraction of its span (dimensionless). */
+  AXIS_PADDING: 0.1,
 } as const;
 
 /** Settings for common/view/graph/GraphInteractionHandler.ts. */
@@ -529,6 +574,10 @@ export const GRAPH_INTERACTION_HANDLER_SETTINGS = {
   MIN_HEIGHT: 150,
   /** Smallest finger separation (px) used as a pinch-zoom divisor, so meeting fingers never divide by zero. */
   MIN_PINCH_DISTANCE: 1,
+  /** Speed at which arrow keys move or resize the graph (px/s). */
+  KEYBOARD_DRAG_SPEED: 200,
+  /** The same with Shift held (px/s). */
+  KEYBOARD_SHIFT_DRAG_SPEED: 60,
 } as const;
 
 /** Settings for preferences/MotionSensorPreferencesNode.ts. */

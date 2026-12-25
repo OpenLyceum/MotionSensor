@@ -14,7 +14,8 @@ import { toFixed } from "scenerystack/dot";
 export type CsvColumn = {
   /** Heading text, already including any unit. */
   readonly label: string;
-  readonly values: readonly number[];
+  /** One per sample; null writes an empty field. */
+  readonly values: readonly (number | null)[];
 };
 
 /**
@@ -23,7 +24,8 @@ export type CsvColumn = {
  * Rows stop at the shortest column, so a series that has not been computed for
  * every sample cannot shift the others up. Headings are quoted (and any quote
  * inside them doubled) because a translated name may contain a comma; values
- * never need it — `toFixed` writes a plain decimal.
+ * never need it — `toFixed` writes a plain decimal. A sample with no value is
+ * left empty, which a spreadsheet skips in an average where a 0 would count.
  */
 export function toCsv(columns: readonly CsvColumn[], decimals: number): string {
   const rowCount = columns.reduce(
@@ -33,7 +35,14 @@ export function toCsv(columns: readonly CsvColumn[], decimals: number): string {
 
   const lines = [columns.map((column) => `"${column.label.replace(/"/g, '""')}"`).join(",")];
   for (let row = 0; row < rowCount; row++) {
-    lines.push(columns.map((column) => toFixed(column.values[row] ?? 0, decimals)).join(","));
+    lines.push(
+      columns
+        .map((column) => {
+          const value = column.values[row] ?? null;
+          return value === null ? "" : toFixed(value, decimals);
+        })
+        .join(","),
+    );
   }
   return `${lines.join("\n")}\n`;
 }

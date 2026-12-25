@@ -31,13 +31,15 @@ import type { SensorA11yStrings } from "../../i18n/StringManager.js";
 import { StringManager } from "../../i18n/StringManager.js";
 import MotionSensorColors from "../../MotionSensorColors.js";
 import { CONTROL_PANEL_WIDTH } from "../../MotionSensorConstants.js";
-import { ConnectionState } from "../model/ConnectionState.js";
+import { ConnectionState, type ConnectionStateValue } from "../model/ConnectionState.js";
 import {
+  SensorError,
   type SensorPositionSource,
   SensorTransport,
   type SensorTransportValue,
 } from "../model/SensorPositionSource.js";
 import { BluetoothStatus, getBluetoothStatus, isWebUsbAvailable } from "../model/transportSupport.js";
+import { StateAnnouncer } from "../util/StateAnnouncer.js";
 
 const LABEL_FONT = new PhetFont(SENSOR_PANEL_SETTINGS.LABEL_FONT_SIZE);
 const MESSAGE_FONT = new PhetFont(SENSOR_PANEL_SETTINGS.MESSAGE_FONT_SIZE);
@@ -70,6 +72,14 @@ export class SensorPanel extends MotionSensorPanel {
     const bluetoothAvailable = status === BluetoothStatus.AVAILABLE;
     const usbAvailable = isWebUsbAvailable();
 
+    // Connect and Disconnect replace each other, and hiding a focused button drops
+    // focus to the page. Noted here, ahead of the Properties that do the hiding.
+    let buttonHadFocus = false;
+    const noteFocus = () => {
+      buttonHadFocus = [connectButton, connectUsbButton, disconnectButton].some((button) => button?.focused);
+    };
+    source.connectionStateProperty.lazyLink(noteFocus);
+
     const statusTextProperty = new DerivedProperty(
       [
         source.connectionStateProperty,
@@ -92,18 +102,27 @@ export class SensorPanel extends MotionSensorPanel {
       },
     );
 
-    const statusColorProperty = new DerivedProperty([source.connectionStateProperty], (state) => {
-      switch (state) {
-        case ConnectionState.CONNECTING:
-          return MotionSensorColors.statusConnectingColorProperty.value;
-        case ConnectionState.CONNECTED:
-          return MotionSensorColors.statusConnectedColorProperty.value;
-        case ConnectionState.ERROR:
-          return MotionSensorColors.statusErrorColorProperty.value;
-        default:
-          return MotionSensorColors.statusDisconnectedColorProperty.value;
-      }
-    });
+    const statusColorProperty = new DerivedProperty(
+      [
+        source.connectionStateProperty,
+        MotionSensorColors.statusDisconnectedColorProperty,
+        MotionSensorColors.statusConnectingColorProperty,
+        MotionSensorColors.statusConnectedColorProperty,
+        MotionSensorColors.statusErrorColorProperty,
+      ],
+      (state, disconnected, connecting, connected, errored) => {
+        switch (state) {
+          case ConnectionState.CONNECTING:
+            return connecting;
+          case ConnectionState.CONNECTED:
+            return connected;
+          case ConnectionState.ERROR:
+            return errored;
+          default:
+            return disconnected;
+        }
+      },
+    );
 
     const statusDot = new Circle(SENSOR_PANEL_SETTINGS.STATUS_DOT_RADIUS, { fill: statusColorProperty });
     const statusRow = new HBox({
@@ -186,14 +205,29 @@ export class SensorPanel extends MotionSensorPanel {
       maxWidth: CONTROL_PANEL_WIDTH - SENSOR_PANEL_SETTINGS.DEVICE_NAME_TEXT_MAX_WIDTH_OFFSET,
     });
 
-    // The library's own error text is English and often a raw DOMException
-    // message; the one failure students actually hit — the sensor going away —
-    // gets a localized sentence instead.
+    // Every failure gets a localized sentence. The browser's own error text is
+    // English and often a raw DOMException message, so it is left to diagnostics.
     const errorTextProperty = new DerivedProperty(
-      [source.errorMessageProperty, sensorStrings.lostConnectionStringProperty],
-      (message, lost) => (message === null ? "" : message === "disconnected" ? lost : message),
+      [
+        source.errorProperty,
+        sensorStrings.connectFailedStringProperty,
+        sensorStrings.notRespondingStringProperty,
+        sensorStrings.lostConnectionStringProperty,
+      ],
+      (error, connectFailed, notResponding, lostConnection) => {
+        switch (error) {
+          case SensorError.CONNECT_FAILED:
+            return connectFailed;
+          case SensorError.NOT_RESPONDING:
+            return notResponding;
+          case SensorError.DISCONNECTED:
+            return lostConnection;
+          default:
+            return "";
+        }
+      },
     );
-    const hasErrorProperty = new DerivedProperty([source.errorMessageProperty], (message) => message !== null);
+    const hasErrorProperty = new DerivedProperty([source.errorProperty], (error) => error !== null);
     // Whole sentences wrap rather than shrink: `maxWidth` on a Text scales the
     // glyphs down, and a two-line explanation squeezed onto one line is the one
     // thing on this panel a student most needs to be able to read.
@@ -271,7 +305,28 @@ export class SensorPanel extends MotionSensorPanel {
     this.connectUsbButton = connectUsbButton;
     this.disconnectButton = disconnectButton;
 
+    const moveFocus = (state: ConnectionStateValue) => {
+      if (!buttonHadFocus) {
+        return;
+      }
+      if (state === ConnectionState.CONNECTED) {
+        disconnectButton.focus();
+      } else if (!(connectButton?.focused || connectUsbButton?.focused)) {
+        (connectButton ?? connectUsbButton)?.focus();
+      }
+    };
+    source.connectionStateProperty.lazyLink(moveFocus);
+
+    const announcer = new StateAnnouncer(this);
+    const announceConnection = () => announcer.announce(errorTextProperty.value || statusTextProperty.value);
+    source.connectionStateProperty.lazyLink(announceConnection);
+    source.errorProperty.lazyLink(announceConnection);
+
     this.disposeSensorPanel = () => {
+      source.connectionStateProperty.unlink(noteFocus);
+      source.connectionStateProperty.unlink(moveFocus);
+      source.connectionStateProperty.unlink(announceConnection);
+      source.errorProperty.unlink(announceConnection);
       // Dispose the control subtree first while the derived Properties they link to still exist.
       content.disposeSubtree();
       for (const property of [

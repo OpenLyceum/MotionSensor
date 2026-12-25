@@ -19,7 +19,11 @@ import {
   setSamplePeriodCommand,
 } from "./PascoMotionProtocol.js";
 
-const READ_TIMEOUT_MS = 2000;
+/**
+ * How long one read may take. A round trip is normally well under 100 ms, and
+ * one lost notification should cost a short gap, not the run.
+ */
+const READ_TIMEOUT_MS = 500;
 
 /** What SPARKvue itself allows the device before giving up on a settings change. */
 const COMMAND_TIMEOUT_MS = 1000;
@@ -228,10 +232,8 @@ export class BluetoothMotionSensor implements TMotionSensorDevice {
   }
 
   public async disconnect(): Promise<void> {
-    const device = this.device;
     const notify = this.notifyCharacteristic;
-    device?.removeEventListener("gattserverdisconnected", this.handleDisconnect);
-    notify?.removeEventListener("characteristicvaluechanged", this.handleNotification);
+    this.device?.removeEventListener("gattserverdisconnected", this.handleDisconnect);
     if (notify && this.isConnected) {
       try {
         await notify.stopNotifications();
@@ -242,7 +244,6 @@ export class BluetoothMotionSensor implements TMotionSensorDevice {
     if (this.server?.connected) {
       this.server.disconnect();
     }
-    this.pendingRead = null;
     this.clearConnectionState();
     this.device = null;
   }
@@ -255,6 +256,7 @@ export class BluetoothMotionSensor implements TMotionSensorDevice {
   }
 
   private clearConnectionState(): void {
+    this.notifyCharacteristic?.removeEventListener("characteristicvaluechanged", this.handleNotification);
     this.server = null;
     this.sensorCommandCharacteristic = null;
     this.deviceCommandCharacteristic = null;

@@ -22,7 +22,8 @@
     "sampleRatePattern": "{{rate}} Hz",
     "elapsedPattern": "{{time}} s",
     "connectFirst": "Conecta un sensor para grabar",
-    "waitingForReading": "Esperando la primera lectura del sensor. Colócate frente a él, al menos a 15 cm."
+    "waitingForReading": "Esperando la primera lectura del sensor. Colócate frente a él, al menos a 15 cm.",
+    "readingsLost": "No hay lecturas del sensor. Colócate frente a él, dentro de su alcance."
   },
   "graph": {
     "vs": "frente a",
@@ -41,8 +42,12 @@
     "panDown": "Desplazar hacia abajo",
     "plotArea": "Área de trazado de la gráfica",
     "plotAreaHelp": "Las teclas de flecha desplazan la gráfica. Mantén Mayús para desplazar lentamente.",
-    "xAxisChanged": "El eje horizontal ahora es {{property}}. La gráfica se ha borrado.",
-    "yAxisChanged": "El eje vertical ahora es {{property}}. La gráfica se ha borrado."
+    "xAxisChanged": "El eje horizontal ahora es {{property}}. La gráfica se ha vuelto a dibujar.",
+    "yAxisChanged": "El eje vertical ahora es {{property}}. La gráfica se ha vuelto a dibujar.",
+    "moveGraph": "Mover la gráfica",
+    "moveGraphHelp": "Las teclas de flecha mueven la gráfica. Mantén Mayús para moverla lentamente.",
+    "resizeGraph": "Cambiar el tamaño de la gráfica",
+    "resizeGraphHelp": "Las teclas de flecha cambian el ancho y el alto. Mantén Mayús para cambiarlos lentamente."
   },
   "table": {
     "columnA": "Primera columna",
@@ -52,7 +57,8 @@
     "empty": "Todavía no hay datos grabados",
     "scrollUp": "Desplazar la tabla hacia arriba",
     "scrollDown": "Desplazar la tabla hacia abajo",
-    "headerPattern": "{{name}} ({{unit}})"
+    "headerPattern": "{{name}} ({{unit}})",
+    "caption": "Datos grabados"
   },
   "sensor": {
     "connectBluetooth": "Conectar por Bluetooth",
@@ -63,6 +69,8 @@
     "statusConnected": "Conectado",
     "statusError": "Problema de conexión",
     "lostConnection": "El sensor se ha desconectado.",
+    "connectFailed": "No se pudo conectar con el sensor. Comprueba que está encendido y que no se usa en otro lugar, e inténtalo de nuevo.",
+    "notResponding": "El sensor dejó de responder. Conéctalo de nuevo.",
     "unavailableInsecure": "Conectarse al sensor necesita una página segura. Abre esta simulación por HTTPS, o en localhost.",
     "unavailableBrowser": "Este navegador no puede conectarse al sensor. Usa Chrome, Edge u Opera.",
     "rawPositionPattern": "Sensor: {{position}} m"
@@ -76,9 +84,14 @@
     "range": "Alcance",
     "rangeLong": "Largo",
     "rangeShort": "Corto",
-    "offsetPattern": "Desplazamiento de cero: {{offset}} m"
+    "offsetPattern": "Desplazamiento de cero: {{offset}} m",
+    "zeroFailed": "No hay lectura, así que el cero no ha cambiado. Colócate frente al sensor e inténtalo de nuevo."
   },
   "a11y": {
+    "common": {
+      "recording": "Grabando.",
+      "walkerPosition": "A {{position}} metros del sensor"
+    },
     "simulation": {
       "screenSummary": {
         "playArea": "El área de juego muestra una pista con un caminante que puedes arrastrar, y una gráfica del movimiento que grabas.",

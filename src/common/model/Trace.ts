@@ -4,7 +4,11 @@
  * The recorded run: position sampled on the model's fixed clock, plus the
  * velocity and acceleration derived from it. The clock's rate is the student's
  * choice, so the windows below are counted from a fixed *duration* rather than
- * from a fixed number of samples — 0.2 s of smoothing at 5 Hz and at 50 Hz.
+ * from a fixed number of samples — 0.2 s of smoothing from 10 Hz to 50 Hz, and
+ * three samples (0.4 s from first to last) at 5 Hz, the fewest a slope needs.
+ *
+ * A sample with no position is a gap: the source had no recent reading. It is
+ * kept, with a null value, so the series stay aligned by index.
  *
  * Velocity is always differentiated here, host-side, even on the Motion Sensor
  * screen where the device could report its own. Two reasons: the sensor's
@@ -19,7 +23,7 @@
  */
 
 import { DEFAULT_SAMPLE_RATE_HZ, windowSamplesForRate } from "../../MotionSensorConstants.js";
-import { type Sample, trailingDerivativeAt } from "./motionMath.js";
+import { type Sample, trailingDerivativeAt, trailingMeanAt } from "./motionMath.js";
 
 export class Trace {
   /** Position samples, in metres, in recording order. */
@@ -61,32 +65,19 @@ export class Trace {
   /**
    * Records one position sample and extends each derived series by one value.
    *
-   * Each stage waits for the one before it: a smoothed value is a full mean
-   * only from sample `windowSamples - 1` on (earlier ones average fewer points,
-   * which lags a ramp by a varying amount and would halve its slope), so
-   * velocity is defined from one window after that, and acceleration from one
-   * window after velocity. Before then each reads 0.
+   * Each stage waits for the one before it: a smoothed value exists only once
+   * its window is full, velocity from one window after that, and acceleration
+   * from one window after velocity. Before then, and again after a gap, each is
+   * null, which the graph, the table and the CSV leave blank.
    */
-  public add(time: number, position: number): void {
+  public add(time: number, position: number | null): void {
     this.samples.push({ time: time, value: position });
     const index = this.samples.length - 1;
     const window = this.windowSamples;
 
-    const smoothingStart = Math.max(0, index - window + 1);
-    let sum = 0;
-    for (let i = smoothingStart; i <= index; i++) {
-      sum += (this.samples[i] as Sample).value;
-    }
-    this.smoothedSamples.push({ time: time, value: sum / (index - smoothingStart + 1) });
-
-    this.velocitySamples.push({
-      time: time,
-      value: trailingDerivativeAt(this.smoothedSamples, index, window, window - 1),
-    });
-    this.accelerationSamples.push({
-      time: time,
-      value: trailingDerivativeAt(this.velocitySamples, index, window, 2 * (window - 1)),
-    });
+    this.smoothedSamples.push({ time: time, value: trailingMeanAt(this.samples, index, window) });
+    this.velocitySamples.push({ time: time, value: trailingDerivativeAt(this.smoothedSamples, index, window) });
+    this.accelerationSamples.push({ time: time, value: trailingDerivativeAt(this.velocitySamples, index, window) });
   }
 
   /** Discards the run. */
@@ -132,9 +123,9 @@ export class Trace {
     return this.accelerationSamples;
   }
 
-  /** Value of the most recent sample in a series, or 0 before the first one. */
-  public static latestValue(samples: readonly Sample[]): number {
-    return samples[samples.length - 1]?.value ?? 0;
+  /** Value of the most recent sample in a series, or null when there is none. */
+  public static latestValue(samples: readonly Sample[]): number | null {
+    return samples[samples.length - 1]?.value ?? null;
   }
 
   /** Position of the most recent sample, or null before the first one. */

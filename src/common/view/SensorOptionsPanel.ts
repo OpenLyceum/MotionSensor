@@ -29,7 +29,7 @@ import {
 } from "scenerystack/axon";
 import { toFixed } from "scenerystack/dot";
 import type { Node } from "scenerystack/scenery";
-import { HBox, Text, VBox } from "scenerystack/scenery";
+import { HBox, RichText, Text, VBox } from "scenerystack/scenery";
 import { PhetFont } from "scenerystack/scenery-phet";
 import { Checkbox, ComboBox, RectangularPushButton } from "scenerystack/sun";
 import { StringManager } from "../../i18n/StringManager.js";
@@ -41,6 +41,7 @@ import { MotionSensorPanel } from "../MotionSensorPanel.js";
 import { RunState, type RunStateValue } from "../model/RunState.js";
 import type { SensorPositionSource } from "../model/SensorPositionSource.js";
 import { SensorRange, type SensorRangeValue } from "../model/SensorRange.js";
+import { StateAnnouncer } from "../util/StateAnnouncer.js";
 
 const TITLE_FONT = new PhetFont({ size: SENSOR_OPTIONS_PANEL_SETTINGS.TITLE_FONT_SIZE, weight: "bold" });
 const LABEL_FONT = new PhetFont(SENSOR_OPTIONS_PANEL_SETTINGS.LABEL_FONT_SIZE);
@@ -116,9 +117,9 @@ export class SensorOptionsPanel extends MotionSensorPanel {
       ...FLAT_PANEL_PUSH_BUTTON_OPTIONS,
       content: new Text(strings.zeroNowStringProperty, { font: BUTTON_FONT, fill: LIGHT_SURFACE_TEXT_FILL }),
       listener: () => {
-        // Fire and forget: every outcome the student can act on already lands on
-        // the offset readout or the connection panel. zeroNow() never rejects;
-        // the catch is belt and braces, matching the source's own poll loop.
+        // Fire and forget: the outcome lands on the offset readout or on the
+        // message below it. zeroNow() never rejects; the catch is belt and
+        // braces, matching the source's own poll loop.
         source.zeroNow().catch(() => undefined);
       },
       accessibleName: strings.zeroNowStringProperty,
@@ -151,6 +152,14 @@ export class SensorOptionsPanel extends MotionSensorPanel {
       fill: MotionSensorColors.textColorProperty,
       visibleProperty: hasOffsetProperty,
       maxWidth: CONTROL_PANEL_WIDTH - SENSOR_OPTIONS_PANEL_SETTINGS.OFFSET_TEXT_MAX_WIDTH_OFFSET,
+    });
+
+    // Without this a student would believe that zero is where they stand.
+    const zeroFailedText = new RichText(strings.zeroFailedStringProperty, {
+      font: READOUT_FONT,
+      fill: MotionSensorColors.statusErrorColorProperty,
+      visibleProperty: source.zeroFailedProperty,
+      lineWrap: CONTROL_PANEL_WIDTH - SENSOR_OPTIONS_PANEL_SETTINGS.ZERO_FAILED_TEXT_LINE_WRAP_OFFSET,
     });
 
     const rangeComboBox = new ComboBox(
@@ -195,6 +204,7 @@ export class SensorOptionsPanel extends MotionSensorPanel {
           children: [zeroNowButton, removeZeroButton],
         }),
         offsetText,
+        zeroFailedText,
         new HBox({
           spacing: SENSOR_OPTIONS_PANEL_SETTINGS.CONSTRUCTOR_SPACING,
           children: [
@@ -217,7 +227,19 @@ export class SensorOptionsPanel extends MotionSensorPanel {
     this.removeZeroButton = removeZeroButton;
     this.rangeComboBox = rangeComboBox;
 
+    const announcer = new StateAnnouncer(this);
+    const announceZeroFailed = (failed: boolean) => {
+      if (failed) {
+        announcer.announce(strings.zeroFailedStringProperty.value);
+      }
+    };
+    source.zeroFailedProperty.lazyLink(announceZeroFailed);
+    const announceOffset = () => announcer.announce(offsetProperty.value);
+    offsetProperty.lazyLink(announceOffset);
+
     this.disposeSensorOptionsPanel = () => {
+      source.zeroFailedProperty.unlink(announceZeroFailed);
+      offsetProperty.unlink(announceOffset);
       // The control subtree first: controls hold listeners on the Properties below.
       content.disposeSubtree();
       for (const disposable of [

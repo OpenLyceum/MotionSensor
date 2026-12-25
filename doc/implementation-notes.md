@@ -38,21 +38,24 @@ literally the same view.
 
 ### The source abstraction
 
-`TPositionSource` is the seam. It answers one question — where is the walker
-right now, in metres from the sensor — and the model samples that answer on its
-own fixed clock.
+`TPositionSource` is the seam. It answers one question — where was the walker at
+this time, in metres from the sensor — and the model asks it for each sample time
+in turn. `getPositionAt` returns a position, `null` for a gap, or `undefined` when
+it is too soon to say.
 
 This differs from `RadioactivityAndStatistics`'s `TCountSource` on purpose. That
 contract exposes a monotonically increasing total so a mismatch between the
 sim's clock and the device's cannot lose events; totals can be differenced over
 any interval. Position is a continuous signal that is **sampled**, not
-accumulated, so latest-value semantics are the right contract here. Copying the
-counting trick would have been the obvious mistake.
+accumulated. Copying the counting trick would have been the obvious mistake.
 
-`step(dt)` is a no-op on the sensor source, and deliberately so rather than
-unimplemented: the sensor keeps ranging whether or not the sim is stepping, and
-pretending otherwise would make a backgrounded tab look like a stationary
-student.
+The source owns the run's time because only it knows when its readings were taken.
+The pointer source runs on the sim's clock through `step(dt)`. The sensor source
+ignores `step` and works from the times in `ReadingTimeline`. Both screens raise
+joist's `maxDT`, so the model hears how long a stall really was.
+
+`stopRecordingWhenAway` ends a recording when its screen is left or the page is
+hidden, since joist then stops stepping the model.
 
 ## The PASCO link
 
@@ -71,16 +74,22 @@ little-endian echo time in microseconds.
 2. **`connect()` never rejects to the UI.** Connection outcomes are UI state, not
    exceptions. The button listener stays synchronous so the browser still sees a
    user gesture, and every outcome lands on `connectionStateProperty` /
-   `errorMessageProperty`. A dismissed device picker returns to DISCONNECTED
+   `errorProperty`, a `SensorError` kind that the panel puts into the student's
+   language. The browser's own message goes to `diagnosticsProperty`. A dismissed device picker returns to DISCONNECTED
    with no error — cancelling is not failing.
 
 3. **Polled over Bluetooth, streamed over USB.** `readEchoTime` is one round
    trip. The poll loop is re-entrancy guarded and tolerates
    `MAXIMUM_CONSECUTIVE_FAILURES` dropped reads before declaring an error;
-   skipping a tick is harmless because the model samples the latest value. A
+   a skipped tick is bridged by interpolation, or becomes a gap if it is long. A
    transport that can carry a stream (USB) instead puts the device on its own
    clock at `pollIntervalMs`; if it pushes nothing within a second the source
    stops it and polls.
+
+4. **A failed device is closed at once.** `fail()` and `connect()` both go through
+   `releaseDevice()`, which drops the reference before it disconnects, so an old
+   link can neither linger nor report into the new one. A read still in flight when
+   a run stops is waited for by the next run, because the device refuses a second.
 
 ### Two transports, one device interface
 
@@ -94,7 +103,8 @@ All four files under `src/common/model/hardware/` (`MotionSensorDevice.ts`,
 **copied from MotionMatch**, where the USB framing, the bridge-enable control
 transfer and the stream packet layout were recovered — its
 `doc/implementation-notes.md` has the full account. Fixes to either copy have to
-be ported by hand. Two fixes worth knowing:
+be ported by hand. This copy also passes the stream's sample count to its
+listener, which MotionMatch's does not. Fixes worth knowing:
 
 - WebUSB cannot cancel a `transferIn`, so a read that outruns its deadline is
   kept and awaited again by the next read, never abandoned — an abandoned one
@@ -103,6 +113,8 @@ be ported by hand. Two fixes worth knowing:
   `startPromise` / `stopPromise` so overlapping stream control cannot race
   asynchronous USB writes, and removes its `navigator.usb` `disconnect` listener
   inside `handleDisconnect` on unexpected removal.
+- A USB answer is matched to its command by opcode, and each stream read loop has a
+  generation, so a quick stop and restart cannot leave two loops running.
 
 ## The configurable graph
 
@@ -117,7 +129,7 @@ pan buttons, `accessibleName` / `accessibleHelpText` (`graph.plotArea` /
 `strings_*.json`), and the spoken axis-change announcement — added back on top.
 A fix made here has to be ported to the others by hand, and vice versa.
 
-Four decisions are specific to this sim:
+These decisions are specific to this sim:
 
 - **Points come from `model.sampleEmitter`, not from `step()`.** Upstream calls
   `addDataPoint()` once per animation frame, which spaces points by frame time;
@@ -140,6 +152,18 @@ Four decisions are specific to this sim:
   optional `samples` accessor, and `ConfigurableGraph.replot()` rebuilds the
   series from the recorded values. The four series must stay index-aligned;
   they all come off the same clock, so they are.
+
+- **Points are added in one go.** Drawing costs time in proportion to the points
+  already there, so `replot()` must not call `addDataPoint()` in a loop: a full
+  50 Hz recording took seconds that way.
+- **Gestures use the ranges and positions from their start.** Converting a drag with
+  a range that the drag has just changed cancels part of it. Pointer positions are
+  converted to the plot's or the parent's coordinates, never used as window pixels.
+- **Each quantity scales its own axis** (`AxisScaling` on `PlottableProperty`): the
+  range of an empty graph, the shortest automatic range, and a floor of 0 for time.
+- **Any zoom or pan stops automatic scaling** until ↻ or an axis change.
+- **The header stays on screen** (`dragBounds`), and arrow keys move the graph from its
+  header and resize it from its bottom-right handle.
 
 ## The data table
 
@@ -171,6 +195,20 @@ boxes, scroll/download buttons, and the footer `Text`) and disposes
 `downloadLabel` (since `ButtonNode` wraps its content) *before* disposing the
 Properties they listen to, so sim-lifetime string links cannot keep a disposed
 table alive.
+
+To a screen reader the heading row and the rows on screen are a real `<table>`; the
+scroll buttons move it through the recording as they do on screen.
+
+## Announcements and focus
+
+`StateAnnouncer` speaks what each panel shows when it changes: the connection, the
+recording's state, lost readings, and the zero offset. Record and Stop, and Connect
+and Disconnect, hide each other, so the panels move the focus from one to the other.
+
+## Reset All
+
+Reset All sits to the left of the control column, not under it: with a sensor
+connected and something to say, the column needs the screen's full height.
 
 ## Sensor options
 
@@ -240,14 +278,20 @@ layers are covered under `npm test` (Vitest):
 - `tests/common/model/motionMath.test.ts` — causal trailing mean and least-squares differentiator,
   including startup windows.
 - `tests/common/model/MotionSensorModel.test.ts` — recording state machine, exact `index × period`
-  sample times, `dt` clamp, derivative signs and `60 s` duration cap.
+  sample times, gaps, derivative signs and `60 s` duration cap.
 - `tests/common/model/SensorPositionSource.test.ts` and `sensorMeasurement.test.ts` — stream-silence
-  watchdog, first-reading `t = 0` / zero-at-start, range gate, zero offset and sign flip.
+  watchdog, first-reading `t = 0` / zero-at-start, gaps, uneven timing, recovery from errors, range
+  gate, zero offset and sign flip.
 - `tests/common/view/dataTableCsv.test.ts` — CSV headings, column alignment and decimals.
+- `tests/common/view/graph/ConfigurableGraph.test.ts` — axis scaling, gaps, redraw count, labels, reset.
+- `tests/sensor/model/BluetoothMotionSensor.test.ts` — the Bluetooth client against a mocked GATT server.
 - `tests/sensor/model/PascoMotionProtocol.test.ts` and `UsbMotionSensor.test.ts` — BLE/USB wire
   envelopes, unconditional `STOP_SAMPLING` and retained in-flight `transferIn` promises.
 - `tests/memory-leak.test.ts` — WeakRef/GC regression across `MotionSensorModel`, both position
   sources, both `*ScreenSummaryContent` classes, `GraphControlsPanel`, `PlayAreaNode`,
   `DataTableNode` and `ConfigurableGraph` (including `expectNoListenerGrowth`).
+
+`npm run test:browser` (`tests/browser/`) covers what needs a real browser: gestures, focus,
+announcements, the table and layout, with a mocked Bluetooth sensor. CI does not run it.
 
 After touching the sensor path or graph, also run `npm run test:fuzz:quick` (`tests/fuzz/fuzz.spec.ts`).

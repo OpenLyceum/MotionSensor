@@ -40,6 +40,17 @@ describe("toCsv", () => {
     expect(toCsv([{ label: 'Position "x"', values: [] }], 2)).toBe('"Position ""x"""\n');
   });
 
+  it("leaves a missing value empty rather than writing a zero", () => {
+    const csv = toCsv(
+      [
+        { label: "t", values: [0, 1, 2] },
+        { label: "v", values: [null, null, 0.5] },
+      ],
+      1,
+    );
+    expect(csv).toBe('"t","v"\n0.0,\n1.0,\n2.0,0.5\n');
+  });
+
   it("writes negative values, which a sign-flipped sensor produces", () => {
     expect(toCsv([{ label: "x", values: [-0.5] }], 2)).toBe('"x"\n-0.50\n');
   });

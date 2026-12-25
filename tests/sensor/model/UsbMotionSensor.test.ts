@@ -179,6 +179,14 @@ describe("UsbMotionSensor streaming", () => {
     expect(device.writes.map(opcodeOf)).toContain(STOP_SAMPLING);
   });
 
+  it("counts samples by the device's sequence numbers, across losses and the wrap", async () => {
+    device.inbox.push(streamPacket(30, 1000), streamPacket(31, 1000), streamPacket(2, 1000));
+    const indices: number[] = [];
+    await sensor.startStreaming(40, (_echoTime, sampleIndex) => indices.push(sampleIndex));
+    await settle();
+    expect(indices).toEqual([0, 1, 4]);
+  });
+
   it("sends one stop however many times it is asked", async () => {
     await sensor.startStreaming(50, () => undefined);
     await sensor.stopStreaming();
@@ -219,6 +227,31 @@ describe("UsbMotionSensor reads", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("delivers each sample once after a quick stop and restart", async () => {
+    const samples: number[] = [];
+    const settleRead = () => vi.advanceTimersByTimeAsync(0);
+    await sensor.startStreaming(40, () => samples.push(1));
+    await settleRead();
+    await sensor.stopStreaming();
+    await sensor.startStreaming(40, () => samples.push(2));
+    await settleRead();
+    for (let sequence = 0; sequence < 3; sequence++) {
+      device.send(streamPacket(sequence, 1000));
+      await settleRead();
+    }
+    expect(samples).toEqual([2, 2, 2]);
+    await sensor.stopStreaming();
+  });
+
+  it("skips a result that answers another command", async () => {
+    const read = sensor.readEchoTime();
+    await vi.advanceTimersByTimeAsync(0);
+    device.send(new Uint8Array([0x00, 0x03, 0xc0, 0x00, 0x00])); // the keepalive's acknowledgement
+    await vi.advanceTimersByTimeAsync(0);
+    device.send(new Uint8Array([0xc0, 0x00, READ_ONE_SAMPLE, 0xe8, 0x03]));
+    await expect(read).resolves.toBe(1000);
   });
 
   it("does not lose the next answer to a read that timed out", async () => {

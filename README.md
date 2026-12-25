@@ -22,6 +22,8 @@ them are something you discover rather than something the simulation asserts.
   so a turnaround shows up in all three at once.
 - **A graph you can handle.** Drag it by its header, resize it from a corner,
   zoom with the wheel or the buttons, pan, or rescale it to fit the data.
+- **Gaps where nothing was measured.** When the sensor loses you, the recording
+  shows a gap and says why, rather than a flat line.
 - **Two screens, one activity.** Drag a figure with mouse, touch or keyboard;
   then do the same thing with a real **PASCO Wireless Motion Sensor (PS-3219)**
   over Web Bluetooth or a USB cable — no driver, no app, no install.
@@ -35,7 +37,8 @@ them are something you discover rather than something the simulation asserts.
 - **The sensor settings PASCO's own software offers.** Change sign, zero at the
   start of a run, zero now, remove the zero offset, and long or short range.
 - **Fully keyboard operable**, with a live screen-reader summary of the
-  recording and spoken announcements when an axis changes.
+  recording, spoken announcements when the recording, the connection or an axis
+  changes, and the data table readable as a table.
 - Installable and offline-capable (PWA), with a projector-friendly colour
   profile and English, French and Spanish.
 
@@ -77,6 +80,7 @@ configuration opcodes are not part of the wire protocol this sim speaks.
 | `npm run preview` | Preview the production build locally |
 | `npm test` | Run Vitest unit tests (includes memory-leak suite) |
 | `npm run test:watch` | Vitest in watch mode |
+| `npm run test:browser` | Playwright checks of gestures, focus, announcements, the data table and layout |
 | `npm run test:fuzz` | Playwright fuzz smoke: pointer (`?fuzz`) + keyboard (`?fuzzBoard`), with `?ea`, 30s each |
 | `npm run test:fuzz -- 90` | Same fuzz for 90 seconds (`--duration 90` or `FUZZ_DURATION=90` also work) |
 | `npm run test:fuzz:quick` | Shorter fuzz smoke (10s) |

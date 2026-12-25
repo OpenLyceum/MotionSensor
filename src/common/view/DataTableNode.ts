@@ -74,6 +74,11 @@ function csvFileName(): string {
   return `motion-data-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
 }
 
+/** A cell's text; blank where the sample has no value. */
+function formatCell(value: number | null | undefined): string {
+  return value === null || value === undefined ? "" : toFixed(value, VALUE_DECIMALS);
+}
+
 /** A plottable's display name, resolved whether it is a plain string or localized. */
 function nameOf(plottable: PlottableProperty): string {
   return typeof plottable.name === "string" ? plottable.name : plottable.name.value;
@@ -95,6 +100,10 @@ export class DataTableNode extends MotionSensorPanel {
   public readonly scrollUpButton: RectangularPushButton;
   public readonly scrollDownButton: RectangularPushButton;
   public readonly downloadButton: RectangularPushButton;
+  /** The headings and the rows on screen, a real table to a screen reader. */
+  public readonly tableNode: Node;
+  /** Which rows those are, out of how many. */
+  public readonly footerNode: Node;
 
   /** The two selected columns as CSV text — what the download writes. Exposed for tests. */
   public readonly toCsv: () => string;
@@ -122,7 +131,7 @@ export class DataTableNode extends MotionSensorPanel {
     /** Whether the newest row is pinned in view; true until a student scrolls away from it. */
     let followTail = true;
 
-    const seriesFor = (plottable: PlottableProperty): readonly number[] => plottable.samples?.() ?? [];
+    const seriesFor = (plottable: PlottableProperty): readonly (number | null)[] => plottable.samples?.() ?? [];
     const rowCount = () => Math.min(seriesFor(columnAProperty.value).length, seriesFor(columnBProperty.value).length);
 
     /**
@@ -166,22 +175,29 @@ export class DataTableNode extends MotionSensorPanel {
     const columnBComboBox = createComboBox(columnBProperty, strings.columnBStringProperty);
 
     // ── Headings and rows ─────────────────────────────────────────────────────
-    const headerA = new Text("", { font: HEADER_FONT, fill: MotionSensorColors.textColorProperty });
-    const headerB = new Text("", { font: HEADER_FONT, fill: MotionSensorColors.textColorProperty });
-    const headerRow = new Node({ children: [headerA, headerB] });
+    const headerA = new Text("", { font: HEADER_FONT, fill: MotionSensorColors.textColorProperty, tagName: "th" });
+    const headerB = new Text("", { font: HEADER_FONT, fill: MotionSensorColors.textColorProperty, tagName: "th" });
+    const headerRow = new Node({ children: [headerA, headerB], tagName: "tr" });
     const headerRule = new Rectangle(0, 0, TABLE_WIDTH, 1, { fill: MotionSensorColors.panelBorderColorProperty });
 
     // One Text pair per visible row, created once and rewritten as the window
     // moves. Rebuilding thirteen rows of Text on every sample would churn the
     // scene graph twenty times a second for nothing a reader can see.
-    const cells: { readonly a: Text; readonly b: Text }[] = [];
+    const cells: { readonly row: Node; readonly a: Text; readonly b: Text }[] = [];
     const rowsNode = new Node();
     for (let row = 0; row < VISIBLE_ROWS; row++) {
-      const a = new Text("", { font: CELL_FONT, fill: MotionSensorColors.textColorProperty, top: row * ROW_HEIGHT });
-      const b = new Text("", { font: CELL_FONT, fill: MotionSensorColors.textColorProperty, top: row * ROW_HEIGHT });
-      cells.push({ a: a, b: b });
-      rowsNode.addChild(a);
-      rowsNode.addChild(b);
+      const createCell = () =>
+        new Text("", {
+          font: CELL_FONT,
+          fill: MotionSensorColors.textColorProperty,
+          top: row * ROW_HEIGHT,
+          tagName: "td",
+        });
+      const a = createCell();
+      const b = createCell();
+      const rowNode = new Node({ children: [a, b], tagName: "tr" });
+      cells.push({ row: rowNode, a: a, b: b });
+      rowsNode.addChild(rowNode);
     }
 
     // A fixed-size body, so the panel does not grow row by row as a recording
@@ -244,12 +260,14 @@ export class DataTableNode extends MotionSensorPanel {
           font: FOOTER_FONT,
           fill: MotionSensorColors.textColorProperty,
           visibleProperty: hasDataProperty,
+          accessibleParagraph: rowsCounterProperty,
           maxWidth: TABLE_WIDTH - DATA_TABLE_NODE_SETTINGS.FOOTER_MAX_WIDTH_OFFSET,
         }),
         new Text(strings.emptyStringProperty, {
           font: FOOTER_FONT,
           fill: MotionSensorColors.textColorProperty,
           visibleProperty: isEmptyProperty,
+          accessibleParagraph: strings.emptyStringProperty,
           maxWidth: TABLE_WIDTH - DATA_TABLE_NODE_SETTINGS.FOOTER_MAX_WIDTH_OFFSET,
         }),
       ],
@@ -267,10 +285,11 @@ export class DataTableNode extends MotionSensorPanel {
     /**
      * Hands the CSV to the browser's downloader. A Blob URL rather than a data
      * URI, so a long recording is not pushed through a URL-length limit, and it
-     * is revoked straight away — the click has already read it.
+     * is revoked straight away — the click has already read it. The byte-order
+     * mark tells Excel the file is UTF-8, which "Accélération (m/s²)" needs.
      */
     const downloadCsv = () => {
-      const blob = new Blob([buildCsv()], { type: "text/csv;charset=utf-8" });
+      const blob = new Blob([`\uFEFF${buildCsv()}`], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -295,6 +314,14 @@ export class DataTableNode extends MotionSensorPanel {
       enabledProperty: hasDataProperty,
     });
 
+    const tableNode = new VBox({
+      align: "left",
+      spacing: DATA_TABLE_NODE_SETTINGS.ITEM_2_SPACING,
+      children: [headerRow, headerRule, body],
+      tagName: "table",
+      ariaLabel: strings.captionStringProperty,
+    });
+
     // Kept so dispose() can release every control: the buttons and footer Text link to
     // sim-lifetime string and accessible-name Properties, and Panel.dispose() does not
     // dispose its content.
@@ -303,11 +330,7 @@ export class DataTableNode extends MotionSensorPanel {
       spacing: DATA_TABLE_NODE_SETTINGS.CONSTRUCTOR_SPACING,
       children: [
         new HBox({ spacing: COLUMN_GAP, children: [columnAComboBox, columnBComboBox] }),
-        new VBox({
-          align: "left",
-          spacing: DATA_TABLE_NODE_SETTINGS.ITEM_2_SPACING,
-          children: [headerRow, headerRule, body],
-        }),
+        tableNode,
         new HBox({
           spacing: DATA_TABLE_NODE_SETTINGS.ITEM_3_SPACING,
           children: [scrollUpButton, scrollDownButton, footer],
@@ -326,6 +349,8 @@ export class DataTableNode extends MotionSensorPanel {
     this.scrollUpButton = scrollUpButton;
     this.scrollDownButton = scrollDownButton;
     this.downloadButton = downloadButton;
+    this.tableNode = tableNode;
+    this.footerNode = footer;
     this.toCsv = buildCsv;
     this.visibleProperty = providedOptions.visibleProperty;
 
@@ -338,6 +363,8 @@ export class DataTableNode extends MotionSensorPanel {
           : StringUtils.fillIn(pattern, { name: nameOf(plottable), unit: plottable.unit });
       headerA.string = label(columnAProperty.value);
       headerB.string = label(columnBProperty.value);
+      headerA.innerContent = headerA.string;
+      headerB.innerContent = headerB.string;
       headerA.right = COLUMN_WIDTH;
       headerB.right = TABLE_WIDTH;
     };
@@ -361,8 +388,11 @@ export class DataTableNode extends MotionSensorPanel {
         }
         const valueA = seriesA[offset + row];
         const valueB = seriesB[offset + row];
-        cell.a.string = valueA === undefined ? "" : toFixed(valueA, VALUE_DECIMALS);
-        cell.b.string = valueB === undefined ? "" : toFixed(valueB, VALUE_DECIMALS);
+        cell.row.visible = row < total;
+        cell.a.string = formatCell(valueA);
+        cell.b.string = formatCell(valueB);
+        cell.a.innerContent = cell.a.string;
+        cell.b.innerContent = cell.b.string;
         cell.a.right = COLUMN_WIDTH;
         cell.b.right = TABLE_WIDTH;
       }

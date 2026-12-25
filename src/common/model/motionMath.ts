@@ -5,20 +5,24 @@
  * SceneryStack imports, so they are cheap to unit-test.
  */
 
-/** One sample of a time series. */
+/**
+ * One sample of a time series. A null value means there is nothing to report at
+ * that time: no reading came back, or a window behind it is not yet full.
+ */
 export type Sample = {
   readonly time: number;
-  readonly value: number;
+  readonly value: number | null;
 };
 
 /**
  * Least-squares slope of `points`, i.e. the best-fit derivative over the whole
  * window. Returns 0 when there are fewer than two points or the times are
  * degenerate, which is the right answer for a stationary or empty window and
- * avoids a division by zero at the ends of a trace.
+ * avoids a division by zero at the ends of a trace. Returns null when any point
+ * in the window has no value: a line fitted across a gap is not a measurement.
  * @internal Exported for unit tests; not part of the application API.
  */
-export function estimateDerivative(points: readonly Sample[]): number {
+export function estimateDerivative(points: readonly Sample[]): number | null {
   return slopeOverRange(points, 0, points.length);
 }
 
@@ -27,7 +31,7 @@ export function estimateDerivative(points: readonly Sample[]): number {
  * range out first — the trailing derivative runs once per recorded sample, and
  * a slice per call is garbage the collector has to chase at 50 Hz.
  */
-function slopeOverRange(points: readonly Sample[], start: number, end: number): number {
+function slopeOverRange(points: readonly Sample[], start: number, end: number): number | null {
   const n = end - start;
   if (n < 2) {
     return 0;
@@ -37,6 +41,9 @@ function slopeOverRange(points: readonly Sample[], start: number, end: number): 
   let sumV = 0;
   for (let i = start; i < end; i++) {
     const point = points[i] as Sample;
+    if (point.value === null) {
+      return null;
+    }
     sumT += point.time;
     sumV += point.value;
   }
@@ -48,7 +55,7 @@ function slopeOverRange(points: readonly Sample[], start: number, end: number): 
   for (let i = start; i < end; i++) {
     const point = points[i] as Sample;
     const dt = point.time - meanT;
-    numerator += dt * (point.value - meanV);
+    numerator += dt * ((point.value ?? 0) - meanV);
     denominator += dt * dt;
   }
 
@@ -85,17 +92,16 @@ export function differentiate(samples: readonly Sample[], windowSize: number): S
 /**
  * Causal derivative: each slope uses only the current and preceding samples.
  *
- * A slope is reported only once a full `windowSize` of *defined* input lies
- * behind it — inputs before `firstDefinedIndex` are a previous stage still
- * filling its own window. Until then the value is 0. A window that shrank at
- * the start instead would fit a line through two points, and a start-up is
- * exactly where one stale or zeroed reading makes that slope enormous.
+ * A slope is reported only once a full `windowSize` of values lies behind it.
+ * Until then, and for as long as a gap is inside the window, the value is null:
+ * a 0 there would read as a student standing still. A window that shrank at the
+ * start instead would fit a line through two points, which is wildly noisy.
  * @internal Exported for unit tests; not part of the application API.
  */
-export function differentiateTrailing(samples: readonly Sample[], windowSize: number, firstDefinedIndex = 0): Sample[] {
+export function differentiateTrailing(samples: readonly Sample[], windowSize: number): Sample[] {
   return samples.map((sample, index) => ({
     time: sample.time,
-    value: trailingDerivativeAt(samples, index, windowSize, firstDefinedIndex),
+    value: trailingDerivativeAt(samples, index, windowSize),
   }));
 }
 
@@ -105,12 +111,24 @@ export function differentiateTrailing(samples: readonly Sample[], windowSize: nu
  * extended one sample at a time and every earlier value stays exactly as it
  * was — which is what lets the trace append instead of recomputing.
  */
-export function trailingDerivativeAt(
-  samples: readonly Sample[],
-  index: number,
-  windowSize: number,
-  firstDefinedIndex = 0,
-): number {
+export function trailingDerivativeAt(samples: readonly Sample[], index: number, windowSize: number): number | null {
   const start = index - windowSize + 1;
-  return start < firstDefinedIndex ? 0 : slopeOverRange(samples, start, index + 1);
+  return start < 0 ? null : slopeOverRange(samples, start, index + 1);
+}
+
+/** Mean of the last `windowSize` values up to `index`, or null under the same rule as the slope. */
+export function trailingMeanAt(samples: readonly Sample[], index: number, windowSize: number): number | null {
+  const start = index - windowSize + 1;
+  if (start < 0) {
+    return null;
+  }
+  let sum = 0;
+  for (let i = start; i <= index; i++) {
+    const value = (samples[i] as Sample).value;
+    if (value === null) {
+      return null;
+    }
+    sum += value;
+  }
+  return sum / windowSize;
 }

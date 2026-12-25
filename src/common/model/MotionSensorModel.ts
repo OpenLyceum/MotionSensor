@@ -1,5 +1,4 @@
 import { roundSymmetric } from "scenerystack/dot";
-import { MOTION_SENSOR_MODEL_SETTINGS } from "../../MotionSensorConstants.js";
 /**
  * MotionSensorModel.ts
  *
@@ -11,8 +10,8 @@ import { MOTION_SENSOR_MODEL_SETTINGS } from "../../MotionSensorConstants.js";
  * source is chosen once, at construction, and nothing below branches on it.
  *
  * ── One clock, two screens ────────────────────────────────────────────────────
- * The trace is sampled on a fixed-timestep accumulator rather than on raw frame
- * dt. A recording therefore has the same number of samples, at the same
+ * The trace is sampled at whole multiples of a fixed period rather than once per
+ * frame. The source says where the walker was at each of those times. A recording therefore has the same number of samples, at the same
  * instants, whether it came from a 144 Hz display dragging a walker or from a
  * sensor answering every 40 ms. The rate of that clock is chosen by the student
  * ({@link sampleRateProperty}) and captured when a recording starts. Two runs at
@@ -39,20 +38,6 @@ import type { Sample } from "./motionMath.js";
 import type { PositionSourceTypeValue, TPositionSource } from "./PositionSource.js";
 import { RunState, type RunStateValue } from "./RunState.js";
 import { Trace } from "./Trace.js";
-
-/**
- * A dt larger than this is a tab that was backgrounded, not a slow frame.
- * Clamping stops the accumulator from firing hundreds of catch-up samples and
- * recording a flat line for time the student was not actually there for.
- */
-const MAXIMUM_DT_S: number = MOTION_SENSOR_MODEL_SETTINGS.MAXIMUM_DT_S;
-
-/**
- * Slack for the accumulator comparison. A whole number of period-sized ticks does
- * not sum to a whole number in binary, and without this the loop would
- * occasionally hold a sample back for one extra frame.
- */
-const TIME_EPSILON_S: number = MOTION_SENSOR_MODEL_SETTINGS.TIME_EPSILON_S;
 
 export type MotionSensorModelOptions = {
   /** Which source this screen is locked to. */
@@ -85,11 +70,12 @@ export class MotionSensorModel implements TModel {
    * current value, so anything a student can put on an axis has to live here.
    *
    * Position mirrors the source; velocity and acceleration are trailing
-   * derivatives of the trace, so they are zero until the window fills.
+   * derivatives of the trace. Each is null when there is nothing to report:
+   * before the derivative windows fill, or while the source has no reading.
    */
-  public readonly positionProperty: NumberProperty;
-  public readonly velocityProperty: NumberProperty;
-  public readonly accelerationProperty: NumberProperty;
+  public readonly positionProperty: Property<number | null>;
+  public readonly velocityProperty: Property<number | null>;
+  public readonly accelerationProperty: Property<number | null>;
 
   /**
    * Fires once per recorded sample, on the fixed clock. The view adds a point to
@@ -116,10 +102,14 @@ export class MotionSensorModel implements TModel {
   public readonly awaitingFirstReadingProperty: TReadOnlyProperty<boolean>;
   private readonly awaitingProperty: BooleanProperty;
 
-  private readonly trace: Trace;
+  /**
+   * True while a recording is running but the source has stopped giving
+   * positions, so the trace is getting a gap. Clears when readings return.
+   */
+  public readonly readingsLostProperty: TReadOnlyProperty<boolean>;
+  private readonly lostProperty: BooleanProperty;
 
-  /** Leftover time not yet consumed by a whole sample period. */
-  private timeAccumulator = 0;
+  private readonly trace: Trace;
 
   /**
    * The period the current recording is being taken at, captured when it was
@@ -156,13 +146,15 @@ export class MotionSensorModel implements TModel {
       units: "Hz",
       validValues: [...SAMPLE_RATE_CHOICES_HZ],
     });
-    this.positionProperty = new NumberProperty(this.source.positionProperty.value, { units: "m" });
-    this.velocityProperty = new NumberProperty(0, { units: "m/s" });
-    this.accelerationProperty = new NumberProperty(0, { units: "m/s^2" });
+    this.positionProperty = new Property<number | null>(this.source.positionProperty.value, { units: "m" });
+    this.velocityProperty = new Property<number | null>(null, { units: "m/s" });
+    this.accelerationProperty = new Property<number | null>(null, { units: "m/s^2" });
     this.sampleEmitter = new Emitter();
     this.traceChangedProperty = new BooleanProperty(false);
     this.awaitingProperty = new BooleanProperty(false);
     this.awaitingFirstReadingProperty = this.awaitingProperty;
+    this.lostProperty = new BooleanProperty(false);
+    this.readingsLostProperty = this.lostProperty;
 
     this.canRecordProperty = new DerivedProperty(
       [this.runStateProperty, this.source.isAvailableProperty],
@@ -213,15 +205,15 @@ export class MotionSensorModel implements TModel {
     return this.trace.getPositionSamples().map((sample) => sample.time);
   }
 
-  public getPositionSeries(): readonly number[] {
+  public getPositionSeries(): readonly (number | null)[] {
     return this.trace.getPositionSamples().map((sample) => sample.value);
   }
 
-  public getVelocitySeries(): readonly number[] {
+  public getVelocitySeries(): readonly (number | null)[] {
     return this.trace.getVelocitySamples().map((sample) => sample.value);
   }
 
-  public getAccelerationSeries(): readonly number[] {
+  public getAccelerationSeries(): readonly (number | null)[] {
     return this.trace.getAccelerationSamples().map((sample) => sample.value);
   }
 
@@ -247,6 +239,9 @@ export class MotionSensorModel implements TModel {
    * Ends recording early. The trace stands — unless there is none, because the
    * source never gave a first reading, in which case there is nothing to look
    * at and the run returns to READY rather than to an empty STOPPED.
+   *
+   * Also called when the screen is left or the page is hidden: a recording that
+   * is not being stepped would later resume as if no time had passed.
    */
   public stopRecording(): void {
     if (this.runStateProperty.value !== RunState.RECORDING) {
@@ -254,6 +249,7 @@ export class MotionSensorModel implements TModel {
     }
     this.source.stopSampling();
     this.awaitingProperty.value = false;
+    this.lostProperty.value = false;
     this.runStateProperty.value = this.trace.isEmpty ? RunState.READY : RunState.STOPPED;
     this.traceChangedProperty.value = !this.traceChangedProperty.value;
   }
@@ -262,8 +258,8 @@ export class MotionSensorModel implements TModel {
   public clearRun(): void {
     this.resetRecording();
     this.runStateProperty.value = RunState.READY;
-    this.velocityProperty.value = 0;
-    this.accelerationProperty.value = 0;
+    this.velocityProperty.value = null;
+    this.accelerationProperty.value = null;
     this.positionProperty.value = this.source.positionProperty.value;
   }
 
@@ -272,8 +268,7 @@ export class MotionSensorModel implements TModel {
       return;
     }
 
-    const clampedDt = Math.min(dt, MAXIMUM_DT_S);
-    this.source.step(clampedDt);
+    this.source.step(dt);
 
     // The clock starts at the first reading; until then there is no time to keep.
     if (this.awaitingProperty.value) {
@@ -281,16 +276,15 @@ export class MotionSensorModel implements TModel {
       return;
     }
 
-    // Fixed-timestep sampling: consume whole sample periods, keep the remainder.
-    this.timeAccumulator += clampedDt;
+    // Fixed-rate sampling: take every sample whose time the source can speak for.
     let recorded = false;
 
-    while (
-      this.timeAccumulator >= this.samplePeriod - TIME_EPSILON_S &&
-      this.runStateProperty.value === RunState.RECORDING
-    ) {
-      this.timeAccumulator -= this.samplePeriod;
-      this.recordSample();
+    while (this.runStateProperty.value === RunState.RECORDING) {
+      const position = this.source.getPositionAt(this.sampleIndex * this.samplePeriod);
+      if (position === undefined) {
+        break;
+      }
+      this.recordSample(position);
       recorded = true;
 
       // A recording left running all lesson would grow without bound and outrun
@@ -310,7 +304,7 @@ export class MotionSensorModel implements TModel {
   private recordFirstSampleIfReady(): void {
     if (this.awaitingProperty.value && this.source.hasFreshReading()) {
       this.awaitingProperty.value = false;
-      this.recordSample();
+      this.recordSample(this.source.getPositionAt(0) ?? null);
       this.traceChangedProperty.value = !this.traceChangedProperty.value;
     }
   }
@@ -321,15 +315,17 @@ export class MotionSensorModel implements TModel {
    *
    * Sample times come from the index, so they are exact multiples of the period
    * however many frames the recording took.
+   *
+   * @param position - metres, or null to leave a gap
    */
-  private recordSample(): void {
+  private recordSample(position: number | null): void {
     const time = this.sampleIndex * this.samplePeriod;
-    const position = this.source.positionProperty.value;
     this.trace.add(time, position);
     this.sampleIndex += 1;
 
     this.timeProperty.value = time;
     this.positionProperty.value = position;
+    this.lostProperty.value = position === null;
     this.velocityProperty.value = Trace.latestValue(this.trace.getVelocitySamples());
     this.accelerationProperty.value = Trace.latestValue(this.trace.getAccelerationSamples());
 
@@ -347,13 +343,13 @@ export class MotionSensorModel implements TModel {
   private resetRecording(): void {
     this.source.stopSampling();
     this.awaitingProperty.value = false;
+    this.lostProperty.value = false;
     const sampleRate = this.sampleRateProperty.value;
     this.samplePeriod = 1 / sampleRate;
     this.maximumSamples = roundSymmetric(MAX_RECORD_DURATION_S * sampleRate);
     this.trace.clear();
     this.trace.setSampleRate(sampleRate);
     this.timeProperty.value = 0;
-    this.timeAccumulator = 0;
     this.sampleIndex = 0;
     this.traceChangedProperty.value = !this.traceChangedProperty.value;
   }
@@ -382,6 +378,7 @@ export class MotionSensorModel implements TModel {
     this.sampleEmitter.dispose();
     this.traceChangedProperty.dispose();
     this.awaitingProperty.dispose();
+    this.lostProperty.dispose();
     this.source.stopSampling();
     this.source.dispose();
   }

@@ -32,8 +32,12 @@ class FakeSensorSource implements TPositionSource {
   public readonly sourceType = PositionSourceType.MOTION_SENSOR;
   public readonly sensorPositionProperty = new NumberProperty(0);
   public readonly availableProperty = new BooleanProperty(true);
+  public readonly hasPositionProperty = new BooleanProperty(false);
   public isSampling = false;
+  /** Set to make every time from now on a gap, as when the student walks out of range. */
+  public isLost = false;
   private fresh = false;
+  private elapsedTime = 0;
 
   public get positionProperty(): TReadOnlyProperty<number> {
     return this.sensorPositionProperty;
@@ -61,12 +65,25 @@ class FakeSensorSource implements TPositionSource {
   public deliver(position: number): void {
     if (this.isSampling) {
       this.sensorPositionProperty.value = position;
+      if (!this.fresh) {
+        this.elapsedTime = -1;
+      }
       this.fresh = true;
     }
   }
 
-  public step(_dt: number): void {
-    // intentionally empty
+  public getPositionAt(time: number): number | null | undefined {
+    if (time > this.elapsedTime + 1e-9) {
+      return undefined;
+    }
+    return this.isLost ? null : this.sensorPositionProperty.value;
+  }
+
+  public step(dt: number): void {
+    // The run's time starts at the step that finds the first reading.
+    if (this.fresh) {
+      this.elapsedTime = this.elapsedTime < 0 ? 0 : this.elapsedTime + dt;
+    }
   }
 
   public reset(): void {
@@ -76,6 +93,7 @@ class FakeSensorSource implements TPositionSource {
   public dispose(): void {
     this.sensorPositionProperty.dispose();
     this.availableProperty.dispose();
+    this.hasPositionProperty.dispose();
   }
 }
 
@@ -145,12 +163,16 @@ describe("MotionSensorModel", () => {
     });
   });
 
-  it("clamps a huge dt instead of firing a burst of catch-up samples", () => {
+  it("keeps the time of a stall but leaves its samples blank", () => {
     model.startRecording();
-    // A backgrounded tab returns with one enormous dt. Ten seconds of it must
-    // not become ten seconds of flat trace the student was never present for.
-    model.step(10);
-    expect(model.getPositionSamples().length).toBeLessThanOrEqual(Math.round(0.25 / DEFAULT_SAMPLE_PERIOD_S) + 1);
+    // Nobody saw how the walker moved during a two-second frame. It must not
+    // become a flat line, and the clock must not lose the two seconds either.
+    model.step(2);
+    model.step(DEFAULT_SAMPLE_PERIOD_S);
+    const samples = model.getPositionSamples();
+    expect(samples).toHaveLength(Math.round(2 / DEFAULT_SAMPLE_PERIOD_S) + 2);
+    expect(samples.slice(1, -1).every((sample) => sample.value === null)).toBe(true);
+    expect(samples.at(-1)?.value).toBe(1);
   });
 
   it("derives a positive velocity from motion away from the sensor", () => {
@@ -201,8 +223,8 @@ describe("MotionSensorModel", () => {
     expect(model.runStateProperty.value).toBe(RunState.READY);
     expect(model.getPositionSamples()).toHaveLength(0);
     expect(model.timeProperty.value).toBe(0);
-    expect(model.velocityProperty.value).toBe(0);
-    expect(model.accelerationProperty.value).toBe(0);
+    expect(model.velocityProperty.value).toBeNull();
+    expect(model.accelerationProperty.value).toBeNull();
   });
 
   it("recording again after a stop discards the first trace", () => {
@@ -382,6 +404,36 @@ describe("MotionSensorModel with a hardware source", () => {
     expect(model.accelerationProperty.value).toBe(0);
   });
 
+  it("records a gap, not a flat line, while the source has no reading", () => {
+    model.startRecording();
+    source.deliver(1);
+    advance(model, 1);
+    expect(model.readingsLostProperty.value).toBe(false);
+
+    source.isLost = true;
+    advance(model, 1);
+    expect(model.readingsLostProperty.value).toBe(true);
+    expect(model.runStateProperty.value).toBe(RunState.RECORDING);
+    expect(model.positionProperty.value).toBeNull();
+    expect(model.velocityProperty.value).toBeNull();
+
+    source.isLost = false;
+    advance(model, 1);
+    expect(model.readingsLostProperty.value).toBe(false);
+    expect(model.velocityProperty.value).toBeCloseTo(0, 9);
+    const values = model.getPositionSeries();
+    expect(values).toHaveLength(60);
+    expect(values.filter((value) => value === null)).toHaveLength(20);
+    // The series stay aligned, so a gap in one is a gap in the others.
+    expect(model.getVelocitySeries()).toHaveLength(60);
+    expect(
+      model
+        .getVelocitySeries()
+        .slice(20, 40)
+        .every((value) => value === null),
+    ).toBe(true);
+  });
+
   it("feeds the graph nothing until that first reading", () => {
     const listener = vi.fn();
     model.sampleEmitter.addListener(listener);
@@ -457,10 +509,12 @@ describe("Trace start-up", () => {
     const velocity = trace.getVelocitySamples().map((s) => s.value);
     const acceleration = trace.getAccelerationSamples().map((s) => s.value);
     // Window is 4 samples at 20 Hz: velocity is defined from index 6 and
-    // acceleration from index 9. Before that each reads 0 rather than the
-    // -12 m/s and -240 m/s^2 a shrinking window used to report at index 1.
-    expect(velocity.slice(0, 6)).toEqual([0, 0, 0, 0, 0, 0]);
-    expect(acceleration.slice(0, 9)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // acceleration from index 9. Before that there is no value: a 0 would read
+    // as standing still, and a shrinking window would report -12 m/s at index 1.
+    expect(velocity.slice(0, 6)).toEqual(new Array(6).fill(null));
+    expect(acceleration.slice(0, 9)).toEqual(new Array(9).fill(null));
+    expect(velocity[6]).not.toBeNull();
+    expect(acceleration[9]).not.toBeNull();
   });
 
   it("builds the same series sample by sample as a full pass over the recording", () => {
@@ -476,8 +530,8 @@ describe("Trace start-up", () => {
     }
     const window = windowSamplesForRate(50);
     const smoothed = trace.getSmoothedPositionSamples();
-    const velocity = differentiateTrailing(smoothed, window, window - 1);
-    const acceleration = differentiateTrailing(velocity, window, 2 * (window - 1));
+    const velocity = differentiateTrailing(smoothed, window);
+    const acceleration = differentiateTrailing(velocity, window);
     expect(trace.getPositionSamples()).toEqual(positions);
     expect(trace.getVelocitySamples()).toEqual(velocity);
     expect(trace.getAccelerationSamples()).toEqual(acceleration);
@@ -491,9 +545,7 @@ describe("Trace start-up", () => {
     }
     trace.setSampleRate(10);
     const window = windowSamplesForRate(10);
-    expect(trace.getVelocitySamples()).toEqual(
-      differentiateTrailing(trace.getSmoothedPositionSamples(), window, window - 1),
-    );
+    expect(trace.getVelocitySamples()).toEqual(differentiateTrailing(trace.getSmoothedPositionSamples(), window));
   });
 
   it("reads a steady walk at its true speed from the first defined sample", () => {

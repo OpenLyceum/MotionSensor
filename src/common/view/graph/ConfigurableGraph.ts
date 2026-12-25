@@ -14,8 +14,8 @@ import { CONFIGURABLE_GRAPH_SETTINGS } from "../../../MotionSensorConstants.js";
  * Data is *pulled*, not pushed: {@link addDataPoint} samples the current value of
  * whichever two Properties are selected. Call it on the model's fixed sampling
  * clock rather than per animation frame, so points are evenly spaced in time.
- * Changing either axis clears the data — the points on screen were sampled from
- * different quantities and mixing them would be a lie.
+ * Changing either axis redraws the recording from the recorded series — see
+ * {@link replot}. A null value leaves a gap in the line.
  *
  * Ported from ACPhasor, which took it from Resonance, which took it from
  * OscillationsAndChaos. The sub-step (RK4 high-resolution) path is absent: this
@@ -24,7 +24,7 @@ import { CONFIGURABLE_GRAPH_SETTINGS } from "../../../MotionSensorConstants.js";
 
 import { BooleanProperty, Property, type TReadOnlyProperty } from "scenerystack/axon";
 import { ChartRectangle, ChartTransform, GridLineSet, LinePlot, TickLabelSet, TickMarkSet } from "scenerystack/bamboo";
-import { Range, toFixed } from "scenerystack/dot";
+import { type Bounds2, Range, toFixed, Vector2 } from "scenerystack/dot";
 import { Shape } from "scenerystack/kite";
 import { Orientation } from "scenerystack/phet-core";
 import { StringUtils } from "scenerystack/phetcommon";
@@ -74,6 +74,7 @@ export class ConfigurableGraph extends Node {
   private graphHeight: number;
   private readonly initialWidth: number;
   private readonly initialHeight: number;
+  private initialTranslation = Vector2.ZERO;
 
   // Drag and resize UI components
   private readonly headerBar;
@@ -93,6 +94,7 @@ export class ConfigurableGraph extends Node {
   // Axis labels
   private readonly xAxisLabelNode: Text;
   private readonly yAxisLabelNode: Text;
+  private readonly axisLabelListener: () => void;
 
   // Grid and tick components
   private readonly verticalGridLineSet: GridLineSet;
@@ -123,6 +125,7 @@ export class ConfigurableGraph extends Node {
    * @param height - Graph height in pixels
    * @param listParent - Parent node for combo box lists
    * @param maxDataPoints - Maximum number of points to store
+   * @param dragBounds - Where the header bar must stay, in the parent's coordinates; null for anywhere
    */
   public constructor(
     availableProperties: PlottableProperty[],
@@ -132,6 +135,7 @@ export class ConfigurableGraph extends Node {
     height: number,
     listParent: Node,
     maxDataPoints: number = CONFIGURABLE_GRAPH_SETTINGS.DEFAULT_MAX_DATA_POINTS,
+    dragBounds: Bounds2 | null = null,
   ) {
     super();
 
@@ -319,7 +323,7 @@ export class ConfigurableGraph extends Node {
     const createButton = (label: string, onClick: () => void, accessibleName: TReadOnlyProperty<string>): Node => {
       const buttonText = new Text(label, {
         font: BUTTON_FONT,
-        fill: MotionSensorColors.panelBorderColorProperty,
+        fill: MotionSensorColors.textColorProperty,
       });
 
       const buttonBackground = new Rectangle(0, 0, buttonSize, buttonSize, BUTTON_CORNER_RADIUS, BUTTON_CORNER_RADIUS, {
@@ -361,9 +365,7 @@ export class ConfigurableGraph extends Node {
     this.rescaleButton = createButton(
       "↻",
       () => {
-        // Reset manual zoom flag and rescale to fit data
-        this.dataManager.setManuallyZoomed(false);
-        this.dataManager.updateAxisRanges();
+        this.interactionHandler.resetZoom();
       },
       graphStrings.rescaleStringProperty,
     );
@@ -438,8 +440,7 @@ export class ConfigurableGraph extends Node {
 
     // Update labels when axes change
     this.xPropertyProperty.link((property, oldProperty) => {
-      this.xAxisLabelNode.string = this.formatAxisLabel(property);
-      this.xAxisLabelNode.centerX = this.graphWidth / 2;
+      this.updateAxisLabels();
       this.replot();
       if (oldProperty !== null) {
         announceGraphChange(
@@ -452,8 +453,7 @@ export class ConfigurableGraph extends Node {
     });
 
     this.yPropertyProperty.link((property, oldProperty) => {
-      this.yAxisLabelNode.string = this.formatAxisLabel(property);
-      this.yAxisLabelNode.centerY = this.graphHeight / 2;
+      this.updateAxisLabels();
       this.replot();
       if (oldProperty !== null) {
         announceGraphChange(
@@ -464,6 +464,14 @@ export class ConfigurableGraph extends Node {
         );
       }
     });
+
+    // The quantities' names change with the language.
+    this.axisLabelListener = () => this.updateAxisLabels();
+    for (const { name } of this.availableProperties) {
+      if (typeof name !== "string") {
+        name.lazyLink(this.axisLabelListener);
+      }
+    }
 
     // Create header bar (checkbox is now in ToolsControlPanel)
     this.headerBar = controlsPanel.createHeaderBar();
@@ -498,6 +506,7 @@ export class ConfigurableGraph extends Node {
         height: this.graphHeight,
       },
       this.resizeGraph.bind(this),
+      dragBounds,
     );
 
     // Setup all interactions
@@ -545,6 +554,14 @@ export class ConfigurableGraph extends Node {
       return `${nameValue} (${property.unit})`;
     }
     return nameValue;
+  }
+
+  /** Write both axis labels for the current selection, language and size. */
+  private updateAxisLabels(): void {
+    this.xAxisLabelNode.string = this.formatAxisLabel(this.xPropertyProperty.value);
+    this.xAxisLabelNode.centerX = this.graphWidth / 2;
+    this.yAxisLabelNode.string = this.formatAxisLabel(this.yPropertyProperty.value);
+    this.yAxisLabelNode.centerY = this.graphHeight / 2;
   }
 
   /**
@@ -601,9 +618,6 @@ export class ConfigurableGraph extends Node {
   }
 
   /**
-   * Clear all data points
-   */
-  /**
    * Redraw the plot for the current pair of axes.
    *
    * The points already on screen were sampled from whichever quantities were
@@ -613,24 +627,25 @@ export class ConfigurableGraph extends Node {
    * cannot, the only honest thing left is to start empty.
    */
   public replot(): void {
+    const xPlottable = this.xPropertyProperty.value;
+    const yPlottable = this.yPropertyProperty.value;
+    this.dataManager.setAxisScaling(xPlottable.axisScaling, yPlottable.axisScaling);
     this.dataManager.clearData();
 
-    const xSamples = this.xPropertyProperty.value.samples?.();
-    const ySamples = this.yPropertyProperty.value.samples?.();
+    const xSamples = xPlottable.samples?.();
+    const ySamples = yPlottable.samples?.();
     if (xSamples === undefined || ySamples === undefined) {
       return;
     }
 
+    // Added together, not one by one: see addDataPoints.
     const count = Math.min(xSamples.length, ySamples.length);
-    for (let index = 0; index < count; index++) {
-      const x = xSamples[index];
-      const y = ySamples[index];
-      if (x !== undefined && y !== undefined) {
-        this.dataManager.addDataPoint(x, y);
-      }
-    }
+    this.dataManager.addDataPoints(xSamples.slice(0, count).map((x, index) => ({ x: x, y: ySamples[index] ?? null })));
   }
 
+  /**
+   * Clear all data points
+   */
   public clearData(): void {
     this.dataManager.clearData();
   }
@@ -658,6 +673,12 @@ export class ConfigurableGraph extends Node {
     return this.graphVisibleProperty;
   }
 
+  /** Place the graph, and make this the position that {@link reset} returns to. */
+  public setInitialLeftTop(left: number, top: number): void {
+    this.leftTop = new Vector2(left, top);
+    this.initialTranslation = this.translation.copy();
+  }
+
   /**
    * Reset the graph to its initial state
    */
@@ -673,6 +694,7 @@ export class ConfigurableGraph extends Node {
     if (this.graphWidth !== this.initialWidth || this.graphHeight !== this.initialHeight) {
       this.resizeGraph(this.initialWidth, this.initialHeight);
     }
+    this.translation = this.initialTranslation;
 
     // Clear all data
     this.clearData();
@@ -685,6 +707,11 @@ export class ConfigurableGraph extends Node {
    * linked, so those model Properties are left alone.
    */
   public override dispose(): void {
+    for (const { name } of this.availableProperties) {
+      if (typeof name !== "string") {
+        name.unlink(this.axisLabelListener);
+      }
+    }
     this.interactionHandler.dispose();
     this.controlsPanel.dispose();
     this.headerBar.dispose();

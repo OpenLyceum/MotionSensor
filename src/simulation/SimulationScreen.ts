@@ -12,8 +12,10 @@ import type { Tandem } from "scenerystack/tandem";
 import { createSimulationIcon } from "../common/MotionSensorScreenIcons.js";
 import { MotionSensorKeyboardHelpContent } from "../common/view/MotionSensorKeyboardHelpContent.js";
 import { MotionSensorScreenView } from "../common/view/MotionSensorScreenView.js";
+import { stopRecordingWhenAway } from "../common/view/stopRecordingWhenAway.js";
 import { StringManager } from "../i18n/StringManager.js";
 import MotionSensorColors from "../MotionSensorColors.js";
+import { MAX_RECORD_DURATION_S } from "../MotionSensorConstants.js";
 import type { MotionSensorPreferencesModel } from "../preferences/MotionSensorPreferencesModel.js";
 import { SimulationModel } from "./model/SimulationModel.js";
 import { SimulationScreenSummaryContent } from "./view/SimulationScreenSummaryContent.js";
@@ -35,6 +37,8 @@ export class SimulationScreen extends Screen<SimulationModel, MotionSensorScreen
       optionize<SimulationScreenOptions, EmptySelfOptions, ScreenOptions>()(
         {
           backgroundColorProperty: MotionSensorColors.backgroundColorProperty,
+          // The model has to hear how long a stall really was; it leaves a gap for it.
+          maxDT: MAX_RECORD_DURATION_S,
           createKeyboardHelpNode: () => new MotionSensorKeyboardHelpContent(),
           homeScreenIcon: createSimulationIcon(),
           navigationBarIcon: createSimulationIcon(),
@@ -42,5 +46,6 @@ export class SimulationScreen extends Screen<SimulationModel, MotionSensorScreen
         options,
       ),
     );
+    stopRecordingWhenAway(this);
   }
 }

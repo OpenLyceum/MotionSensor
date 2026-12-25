@@ -129,10 +129,10 @@ const MotionSensorColors = {
     projector: "#e8e8e8",
   }),
 
-  /** Metre marks along the track. */
+  /** Metre marks along the track, and their numbers. */
   trackMarkColorProperty: new ProfileColorProperty(MotionSensorNamespace, "trackMark", {
-    default: "#5a7fa8",
-    projector: "#8a8a8a",
+    default: "#93b4d8",
+    projector: "#595959",
   }),
 
   /** The walker figure. */

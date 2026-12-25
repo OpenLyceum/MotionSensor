@@ -25,6 +25,7 @@ Read both before changing model code.
 | `src/common/model/motionMath.ts` | Least-squares derivative + windowed differentiator (pure) |
 | `src/common/model/PositionSource.ts` | `TPositionSource` — the seam between the two screens |
 | `src/common/model/SensorPositionSource.ts` | The PASCO link: transport choice, poll / stream loop, never-rejecting connect |
+| `src/common/model/ReadingTimeline.ts` | When each sensor reading was taken, and the position between two of them |
 | `src/common/model/transportSupport.ts` | Whether this browser has Web Bluetooth / WebUSB at all |
 | `src/common/model/hardware/MotionSensorDevice.ts` | `TMotionSensorDevice` — the seam between the two transports |
 | `src/common/model/hardware/BluetoothMotionSensor.ts` | Web Bluetooth transport |
@@ -91,12 +92,16 @@ None.
 |---|---|
 | `tests/common/model/MotionSensorModel.test.ts` | unit tests |
 | `tests/common/model/motionMath.test.ts` | unit tests |
-| `tests/common/model/SensorPositionSource.test.ts` | stream-silence watchdog, zero at start — against a mocked USB device |
+| `tests/common/model/SensorPositionSource.test.ts` | stream-silence watchdog, gaps, uneven timing, error recovery, zeroing — against a mocked USB device |
 | `tests/common/model/sensorMeasurement.test.ts` | unit tests |
 | `tests/common/view/dataTableCsv.test.ts` | unit tests |
 | `tests/memory-leak.test.ts` | `describeDisposalLeaks` over the sim's disposables (shared harness `tests/helpers/memoryLeak.ts`) |
 | `tests/sensor/model/PascoMotionProtocol.test.ts` | unit tests |
 | `tests/sensor/model/UsbMotionSensor.test.ts` | unit tests |
+| `tests/sensor/model/BluetoothMotionSensor.test.ts` | the Bluetooth client against a mocked GATT server |
+| `tests/common/view/graph/ConfigurableGraph.test.ts` | axis scaling, gaps, redraw count, labels, reset |
+| `tests/common/view/stopRecordingWhenAway.test.ts` | ending a recording when the screen or page is left |
+| `tests/browser/` | gestures, focus, announcements, table and layout, with a mocked sensor — `npm run test:browser` |
 | `tests/fuzz/fuzz.spec.ts` | template fuzz smoke (pointer + keyboard, `?ea`) — `npm run test:fuzz` |
 
 ### Hardware testing
@@ -141,6 +146,8 @@ cannot).
   `source.hasFreshReading()` — a sensor is silent between runs, so its last
   value is stale. Don't move `startSampling()` back into `resetRecording()`:
   Clear would set the sensor ranging with nothing recording.
+- **A missing position is `null`, never a repeat or a 0.** Every series is
+  `(number | null)[]`, index-aligned; the graph, table and CSV leave nulls blank.
 - **Never accumulate recording time in a float.** Sample times are
   `index × period`; tests pin it.
 - **The sample rate is a student's choice, captured at Record.** Never read

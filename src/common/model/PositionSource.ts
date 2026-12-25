@@ -3,16 +3,17 @@
  *
  * The seam that lets the Simulation screen and the Motion Sensor screen run the
  * same model, the same chart, and the same scorer. A source answers one
- * question — where is the walker right now, in metres from the sensor — and the
- * model samples that answer on its own fixed clock.
+ * question — where was the walker at a given time, in metres from the sensor —
+ * and the model asks it for each sample time in turn.
  *
  * ── Why "latest value", not a running total ───────────────────────────────────
  * RadioactivityAndStatistics solves the same problem with a monotonically
  * increasing count, so that a mismatch between the sim's clock and the device's
  * clock cannot lose events. That trick is specific to *counting*: totals can be
  * differenced over any interval. Position is a continuous signal that is sampled,
- * not accumulated, so the contract here is deliberately different — the source
- * publishes its most recent reading and the model decides when to look.
+ * not accumulated, so the contract here is deliberately different: the source
+ * keeps the run's time, because only it knows when its readings were taken, and
+ * says so when it has no reading for a time instead of repeating an old one.
  */
 
 import type { TReadOnlyProperty } from "scenerystack/axon";
@@ -30,8 +31,14 @@ export type PositionSourceTypeValue = (typeof PositionSourceType)[keyof typeof P
 export type TPositionSource = {
   readonly sourceType: PositionSourceTypeValue;
 
-  /** Most recent reading, in metres from the sensor. */
+  /** Most recent reading, in metres from the sensor, however old. For display. */
   readonly positionProperty: TReadOnlyProperty<number>;
+
+  /**
+   * Whether {@link positionProperty} holds a real reading yet. Always true for
+   * the pointer; false on the sensor screen until the first echo comes back.
+   */
+  readonly hasPositionProperty: TReadOnlyProperty<boolean>;
 
   /**
    * Whether the source can currently supply readings. The pointer source is
@@ -55,8 +62,16 @@ export type TPositionSource = {
   hasFreshReading(): boolean;
 
   /**
+   * Where the walker was `time` seconds after the run's first reading.
+   * Times must be asked for in increasing order, since older readings are let go.
+   * @returns the position in metres; null when no reading covers that time; or
+   *   undefined when it is too soon to say, in which case ask again later
+   */
+  getPositionAt(time: number): number | null | undefined;
+
+  /**
    * Advances a source that runs on the sim's clock. Hardware sources ignore it
-   * because their acquisition is controlled by startSampling/stopSampling.
+   * because their readings carry their own times.
    */
   step(dt: number): void;
 

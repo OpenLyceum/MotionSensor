@@ -175,6 +175,11 @@ export function decodeStreamPacket(packet: Uint8Array): { sequence: number; echo
   };
 }
 
+/** Samples from one sequence number to a later one, allowing for one wrap. */
+export function streamSequenceStep(from: number, to: number): number {
+  return (to - from + STREAM_SEQUENCE_MODULUS) % STREAM_SEQUENCE_MODULUS;
+}
+
 /** `[0, 0, 0, 0, sequence]` — acknowledges everything up to that sequence. */
 export function streamAckCommand(lastSequence: number): ArrayBuffer {
   return toCommandBuffer([0x00, 0x00, 0x00, 0x00, lastSequence & (STREAM_SEQUENCE_MODULUS - 1)]);

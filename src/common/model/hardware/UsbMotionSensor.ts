@@ -18,7 +18,7 @@
  * all — which looks exactly like a protocol error and is not one.
  */
 
-import { DeviceSelectionCancelled, type TMotionSensorDevice } from "./MotionSensorDevice.js";
+import { DeviceSelectionCancelled, type StreamSampleListener, type TMotionSensorDevice } from "./MotionSensorDevice.js";
 import {
   AcknowledgedCommand,
   type AcknowledgedCommandValue,
@@ -38,6 +38,7 @@ import {
   startSamplingCommand,
   stopSamplingCommand,
   streamAckCommand,
+  streamSequenceStep,
   usbPacketBody,
   usbWriteFrame,
 } from "./PascoMotionProtocol.js";
@@ -111,6 +112,8 @@ export class UsbMotionSensor implements TMotionSensorDevice {
   private deviceIsSampling = false;
   /** True while the read loop should keep draining what the device pushes. */
   private draining = false;
+  /** Identifies the current read loop, so a restart retires the old one. */
+  private drainGeneration = 0;
   /** Startup and shutdown are serialized because both contain asynchronous writes. */
   private startPromise: Promise<void> | null = null;
   private stopPromise: Promise<void> | null = null;
@@ -371,10 +374,7 @@ export class UsbMotionSensor implements TMotionSensorDevice {
    * {@link STREAM_ACK_INTERVAL} of them on `STREAM_ACK`. Everything else on the
    * endpoint — events, stray results — is skipped.
    */
-  public async startStreaming(
-    periodMilliseconds: number,
-    onSample: (echoTimeMicroseconds: number) => void,
-  ): Promise<void> {
+  public async startStreaming(periodMilliseconds: number, onSample: StreamSampleListener): Promise<void> {
     if (this.stopPromise !== null) {
       await this.stopPromise;
     }
@@ -452,15 +452,19 @@ export class UsbMotionSensor implements TMotionSensorDevice {
    * does not stop the device; only `stopStreaming` does, which is why this never
    * touches {@link deviceIsSampling}.
    */
-  private async drainStream(onSample: (echoTimeMicroseconds: number) => void): Promise<void> {
+  private async drainStream(onSample: StreamSampleListener): Promise<void> {
     let sinceAck = 0;
-    let lastSequence = 0;
+    let lastSequence: number | null = null;
+    let sampleIndex = 0;
     let consecutiveFailures = 0;
-    while (this.draining && this.isConnected) {
+    this.drainGeneration += 1;
+    const generation = this.drainGeneration;
+    const isCurrent = () => this.draining && generation === this.drainGeneration;
+    while (isCurrent() && this.isConnected) {
       let body: Uint8Array;
       try {
         const transfer = await this.transferIn();
-        if (!this.draining) {
+        if (!isCurrent()) {
           // Stopped while the read was in flight; a poll may own the endpoint now.
           return;
         }
@@ -468,7 +472,7 @@ export class UsbMotionSensor implements TMotionSensorDevice {
         body = usbPacketBody(transfer);
         consecutiveFailures = 0;
       } catch (error) {
-        if (!this.draining) {
+        if (!isCurrent()) {
           return;
         }
         consecutiveFailures += 1;
@@ -484,8 +488,9 @@ export class UsbMotionSensor implements TMotionSensorDevice {
       if (sample === null) {
         continue;
       }
+      sampleIndex += lastSequence === null ? 0 : streamSequenceStep(lastSequence, sample.sequence);
       lastSequence = sample.sequence;
-      onSample(sample.echoTimeMicroseconds);
+      onSample(sample.echoTimeMicroseconds, sampleIndex);
 
       sinceAck += 1;
       if (sinceAck >= STREAM_ACK_INTERVAL) {
@@ -493,7 +498,7 @@ export class UsbMotionSensor implements TMotionSensorDevice {
         // Checked again because `onSample` can end the run, and an
         // acknowledgement arriving after the stop is the device's cue to keep
         // sending.
-        if (!this.draining) {
+        if (!isCurrent()) {
           return;
         }
         try {
@@ -532,12 +537,17 @@ export class UsbMotionSensor implements TMotionSensorDevice {
     }
   }
 
-  /** Write a command, ask for the answer, and hand back the PASCO packet. */
+  /**
+   * Write a command and hand back the PASCO packet that answers it. Result
+   * packets name the command they answer, so one that belongs to another
+   * command, such as a keepalive, is skipped like an event.
+   */
   private async exchange(serviceId: number, packet: ArrayBuffer): Promise<Uint8Array> {
     if (this.exchanging) {
       throw new Error("A motion-sensor exchange is already in progress");
     }
     this.exchanging = true;
+    const opcode = new Uint8Array(packet)[0];
     try {
       await this.write(serviceId, packet);
       // No read request: SPARKvue writes the command and reads the endpoint,
@@ -548,17 +558,17 @@ export class UsbMotionSensor implements TMotionSensorDevice {
       // Events arrive on the same endpoint, unprompted and interleaved, so keep
       // reading past them until the actual answer turns up.
       const deadline = Date.now() + READ_DEADLINE_MS;
-      let events = 0;
+      let skipped = 0;
       do {
         const transfer = await this.transferIn();
         this.diagnosticText = Array.from(transfer, (byte) => byte.toString(16).padStart(2, "0")).join(" ");
         const body = usbPacketBody(transfer);
-        if (isResultPacket(body)) {
+        if (isResultPacket(body) && body[2] === opcode) {
           return body;
         }
-        events += 1;
+        skipped += 1;
       } while (Date.now() < deadline);
-      throw new Error(`Motion sensor sent ${events} events and no answer`);
+      throw new Error(`Motion sensor sent ${skipped} other packets and no answer`);
     } finally {
       this.exchanging = false;
     }

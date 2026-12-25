@@ -4,8 +4,8 @@
  * Lifecycle of the Web Bluetooth link to the PASCO Wireless Motion Sensor.
  *
  * A cancelled device picker is NOT an error — it returns to DISCONNECTED. ERROR
- * is reserved for a link that failed or dropped, and always carries a message
- * on the source's `errorMessageProperty`.
+ * is reserved for a link that failed or dropped, and always carries a reason
+ * on the source's `errorProperty`.
  */
 
 import MotionSensorNamespace from "../../MotionSensorNamespace.js";

@@ -17,17 +17,31 @@
  */
 
 import type { TReadOnlyProperty } from "scenerystack/axon";
+import type { Range } from "scenerystack/dot";
+
+/** How an axis behaves when it shows this quantity. */
+export type AxisScaling = {
+  /** Range shown while there is nothing to plot. */
+  readonly defaultRange: Range;
+  /** Shortest range automatic scaling may choose, so noise is not blown up to fill the plot. */
+  readonly minimumSpan: number;
+  /** A value the quantity never goes below; automatic scaling does not show less than this. */
+  readonly minimum?: number;
+};
 
 export type PlottableProperty = {
   /** The name to display in the selector (a string, or a localized string property). */
   name: string | TReadOnlyProperty<string>;
 
-  /** The property the graph reads the live value from. */
-  property: TReadOnlyProperty<number>;
+  /** The property the graph reads the live value from; null leaves a gap. */
+  property: TReadOnlyProperty<number | null>;
 
   /** Optional unit string for the axis label (e.g. "m", "m/s", "s"). */
   unit?: string;
 
   /** Optional recorded series for this quantity, index-aligned with the others. */
-  samples?: () => readonly number[];
+  samples?: () => readonly (number | null)[];
+
+  /** Optional axis behaviour; without it the graph's general defaults apply. */
+  axisScaling?: AxisScaling;
 };

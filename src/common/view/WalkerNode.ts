@@ -12,9 +12,9 @@ import { WALKER_NODE_SETTINGS } from "../../MotionSensorConstants.js";
 
 import type { TReadOnlyProperty } from "scenerystack/axon";
 import { Shape } from "scenerystack/kite";
-import { Circle, Node, Path } from "scenerystack/scenery";
+import { Circle, Node, type NodeOptions, Path } from "scenerystack/scenery";
 import MotionSensorColors from "../../MotionSensorColors.js";
-import { WALKER_HEIGHT } from "../../MotionSensorConstants.js";
+import { POSITION_RANGE_M, WALKER_HEIGHT } from "../../MotionSensorConstants.js";
 
 /** Proportions of the figure, as fractions of WALKER_HEIGHT. */
 const HEAD_RADIUS: number = WALKER_NODE_SETTINGS.HEAD_RADIUS;
@@ -32,6 +32,17 @@ export type WalkerNodeOptions = {
   readonly draggable: boolean;
   /** Hides the figure when there is no position to show it at. */
   readonly visibleProperty?: TReadOnlyProperty<boolean>;
+};
+
+const SLIDER_OPTIONS: NodeOptions = {
+  tagName: "div",
+  ariaRole: "slider",
+  focusable: true,
+  // A slider is not named by its content, so the name has to be a label.
+  accessibleNameBehavior: (_node, options, accessibleName) => {
+    options.ariaLabel = accessibleName;
+    return options;
+  },
 };
 
 export class WalkerNode extends Node {
@@ -68,11 +79,23 @@ export class WalkerNode extends Node {
       children: [head, limbs],
       cursor: providedOptions.draggable ? "ew-resize" : null,
       // A plain Node needs to be told it is interactive; sun controls do this
-      // for themselves, this one does not.
-      ...(providedOptions.draggable ? { tagName: "div", focusable: true } : {}),
+      // for themselves, this one does not. As a slider it has a value to read
+      // out, and a screen reader passes the arrow keys through.
+      ...(providedOptions.draggable ? SLIDER_OPTIONS : {}),
       accessibleName: providedOptions.accessibleName,
       accessibleHelpText: providedOptions.accessibleHelpText,
       ...(providedOptions.visibleProperty ? { visibleProperty: providedOptions.visibleProperty } : {}),
     });
+
+    if (providedOptions.draggable) {
+      this.setPDOMAttribute("aria-valuemin", POSITION_RANGE_M.min);
+      this.setPDOMAttribute("aria-valuemax", POSITION_RANGE_M.max);
+    }
+  }
+
+  /** Says where the figure is. Only for a draggable one, which has a slider's value. */
+  public setSpokenPosition(metres: number, text: string): void {
+    this.setPDOMAttribute("aria-valuenow", metres);
+    this.setPDOMAttribute("aria-valuetext", text);
   }
 }

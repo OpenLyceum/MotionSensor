@@ -104,7 +104,13 @@ export type GraphA11yStrings = {
   /** Name of the focusable plot area that arrow keys pan. */
   readonly plotAreaStringProperty: ReadOnlyProperty<string>;
   readonly plotAreaHelpStringProperty: ReadOnlyProperty<string>;
-  /** "…is now {{property}}." */
+  /** Name and help of the header bar, which arrow keys move the graph by. */
+  readonly moveGraphStringProperty: ReadOnlyProperty<string>;
+  readonly moveGraphHelpStringProperty: ReadOnlyProperty<string>;
+  /** Name and help of the corner handle that arrow keys resize the graph by. */
+  readonly resizeGraphStringProperty: ReadOnlyProperty<string>;
+  readonly resizeGraphHelpStringProperty: ReadOnlyProperty<string>;
+  /** "…is now {{property}}. The graph was redrawn." */
   readonly xAxisChangedStringProperty: ReadOnlyProperty<string>;
   readonly yAxisChangedStringProperty: ReadOnlyProperty<string>;
 };
@@ -189,6 +195,11 @@ export class StringManager {
   /** Connection status, buttons, and unavailable-browser messages. */
   public getSensorStrings() {
     return stringProperties.sensor;
+  }
+
+  /** Accessibility strings both screens share. */
+  public getCommonA11yStrings() {
+    return stringProperties.a11y.common;
   }
 
   /** Accessibility strings for the Simulation screen. */

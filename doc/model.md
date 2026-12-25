@@ -28,7 +28,7 @@ Four quantities, either of which can go on either axis:
 
 | Quantity | Unit | Where it comes from |
 |---|---|---|
-| Position | m | measured — the source, clamped to the 0–2 m track |
+| Position | m | measured — the walker's place on the 0–2 m track, or the sensor's reading, which may lie beyond it |
 | Velocity | m/s | trailing derivative of the smoothed position trace |
 | Acceleration | m/s² | trailing derivative of the velocity series |
 | Time | s | `sampleIndex × sample period` |
@@ -46,7 +46,7 @@ it again.
 
 ## Sampling
 
-A recording is sampled on a fixed-timestep accumulator, not on raw frame `dt`,
+A recording is sampled at whole multiples of a fixed period, not once per frame,
 at a rate the student picks from **5, 10, 20 or 50 Hz** (20 Hz by default).
 Three consequences that matter:
 
@@ -67,12 +67,19 @@ recording runs, so it never looks as though it did something it did not.
 The ends of the list are set by physics rather than by taste. Below 5 Hz a walk
 is too coarsely sampled for the derivative chain to mean anything; above 50 Hz
 the sensor cannot answer every tick — one BLE round trip takes tens of
-milliseconds — so the trace would repeat stale readings and report a stationary
-student who was moving.
+milliseconds — so the extra samples would only be interpolated between the same
+readings.
 
-A `dt` above 0.25 s is treated as a backgrounded tab rather than a slow frame and
-clamped, so returning to the tab does not paste in a long flat stretch the
-student was never present for.
+A recording ends when its screen is left or the page is hidden, because it could
+not be stepped from there. On the Simulation screen a frame longer than 0.25 s is
+a stall: nobody saw how the walker moved during it, so its samples are gaps, and
+the clock keeps the time that passed.
+
+### Gaps
+
+A sample with no position is recorded as a gap, never as a repeat of the last
+position. The graph breaks its line there, the table and the CSV leave the cell
+blank, and velocity and acceleration are blank until their windows are full again.
 
 Recording ends when the student presses Stop, or at
 `MAX_RECORD_DURATION_S = 60 s` — 3000 samples at the fastest rate, comfortably
@@ -82,10 +89,15 @@ never the buffer silently dropping the beginning.
 ## The derivative chain
 
 Position is smoothed with a **causal trailing mean**, then differentiated twice,
-each time with a **trailing least-squares window spanning 0.2 s** — four samples
+each time with a **trailing least-squares window of about 0.2 s** — four samples
 at 20 Hz, ten at 50 Hz, a floor of three at 5 Hz and 10 Hz. The window is a
-duration rather than a sample count precisely because the rate is a choice: the
-same walk must read as the same speed at 5 Hz and at 50 Hz.
+duration rather than a sample count because the rate is a choice: a steady walk
+reads as the same speed at every rate.
+
+The floor makes 5 Hz the exception. Three samples there span 0.4 s from first to
+last, against 0.15 to 0.2 s at the other rates, so 5 Hz smooths more and lags
+about twice as much: a turnaround shows up in velocity some 0.4 s late, against
+about 0.2 s at 10 Hz and above. Fewer samples would not fit a slope at all.
 
 ```
 position ──trailing mean──▶ smoothed ──d/dt──▶ velocity ──d/dt──▶ acceleration
@@ -95,8 +107,8 @@ position ──trailing mean──▶ smoothed ──d/dt──▶ velocity ─�
 
 A centred window would let a sample recorded later change the shape of the curve
 already drawn, so the plot would rewrite its own past as the student watched it.
-The cost of a causal filter is a half-window of lag — about 0.1 s per stage —
-which is the honest price of a graph that only ever grows to the right.
+The cost of a causal filter is a half-window of lag — about 0.1 s per stage,
+0.2 s at 5 Hz — which is the honest price of a graph that only ever grows to the right.
 
 Near the start a trailing window cannot slide forward without ceasing to be
 causal, and it is not allowed to shrink either: a slope fitted through two points
@@ -109,6 +121,9 @@ formed* input from the stage before:
 | smoothed position | `w − 1` | 0.15 s |
 | velocity | `2(w − 1)` | 0.30 s |
 | acceleration | `3(w − 1)` | 0.45 s |
+
+Before that there is no value, and the graph, the table and the CSV leave it blank.
+A zero would look like a student standing still, and would pull down any average.
 
 Waiting for the smoothing to fill matters as much as waiting for the derivative:
 a mean over fewer points lags a ramp by a varying amount, and a velocity taken
@@ -130,21 +145,16 @@ ragged next to position. That is a true statement about differentiating real
 measurements, not a defect to be smoothed away — widening the window would buy
 smoothness with lag, and hide the turnarounds the activity is about.
 
-Velocity and acceleration read 0 until their windows have filled (the table
-above), rather than reporting a slope from one or two points.
-
 ## Hardware
 
 The **PASCO Wireless Motion Sensor (PS-3219)** measures 0.15–4 m by ultrasound
 at up to 250 Hz, with 1 mm resolution. It reports a raw echo time in
 microseconds; position is `echo / 10⁶ × 344 m/s ÷ 2`, computed host-side.
 
-While recording, the sim requests the two-byte echo time every 40 ms — faster
-than it samples at every rate up to 20 Hz, so a fresh reading is waiting when the
-fixed clock takes one. At 50 Hz the link is the limit and some samples repeat the
-previous reading. Polling stops when the recording does, so the transducer is
-silent and the last position remains displayed. The connection stays open for
-another recording. Clearing a run does not start it again — only Record does.
+While recording, the sim requests the two-byte echo time every 40 ms, faster
+than it samples at every rate up to 20 Hz. Polling stops when the recording does,
+so the transducer is silent and the last position remains displayed. The
+connection stays open for another recording. Clearing a run does not start it again — only Record does.
 
 Because the sensor is silent between runs, its last value is wherever the student
 stood when the previous recording ended. The clock therefore does not start at
@@ -159,10 +169,34 @@ record control says that it is waiting for the first reading and where to
 stand, and a screen reader hears the same sentence. Pressing Stop before any
 reading arrived returns to Ready rather than to an empty Stopped run.
 
-If the sensor disconnects or stops answering mid-recording, the recording ends
-there. What was recorded stands; sampling the last reading for the rest of the
-minute would draw a student standing still who was never there. A poll that
-fails says so; a stream cannot, because there is no round trip left to fail, so
+### When each reading was taken
+
+Readings arrive unevenly: a Bluetooth round trip takes some tens of
+milliseconds, never quite the same.
+Labelling each sample with the latest reading would turn that unevenness into
+velocity the student never had. Each reading is therefore stored with its own
+time, and a sample is interpolated between the readings on either side of it
+(`ReadingTimeline`). The trace runs one reading behind the student as a result.
+
+- **Polled (Bluetooth):** the middle of the round trip, which is off by at most half
+  of it.
+- **Streamed (USB):** the sensor's own count of samples times the period, with the
+  arrival times only steering the estimate slowly.
+
+How even the real delays are has not been measured, so some roughness from timing
+may remain on top of that from the measurement itself.
+
+### Losing the student, and losing the sensor
+
+Two readings more than 0.3 s apart (or three sample periods, if longer) are not
+joined: what happened in between was not measured, so it is a gap. A student out of
+range and a sensor that has gone quiet both look like this, and the record control
+says that no readings are coming in. The recording goes on, and so does the trace
+when readings return.
+
+If the sensor disconnects or stops answering altogether, the recording ends and
+what was recorded stands. Ten polls that fail in a row (about 5 s over Bluetooth)
+mean that. A poll that fails says so; a stream cannot, because there is no round trip left to fail, so
 a stream that has delivered samples and then falls silent for a second (or five
 sample periods, if longer) is treated as lost. A stream silent from the start
 is answered by polling instead.
@@ -179,9 +213,8 @@ echo time ─▶ distance ─▶ range gate ─▶ − zero offset ─▶ × sig
 - **Range** decides which echoes to believe: **Long** accepts 0.15–4 m, the
   device's full reach; **Short** accepts 0.15–2 m, which is what PASCO
   recommends for carts and tracks, where a far echo is far more likely to be a
-  wall than the target. A reading outside the window is *dropped*, not clamped —
-  holding the previous position is less of a lie than pinning the walker to the
-  end of the track. A reading of exactly 0 means no echo returned at all, and is
+  wall than the target. A reading outside the window is *dropped*, not clamped,
+  and leaves a gap if none follows soon. A reading of exactly 0 means no echo returned at all, and is
   dropped by the same rule.
 
   On the device this setting is a gain ramp, and PASCO's own software sets it
@@ -191,7 +224,7 @@ echo time ─▶ distance ─▶ range gate ─▶ − zero offset ─▶ × sig
 
 - **Zero offset** subtracts a captured distance, so displacement can be measured
   from wherever the student is standing. *Zero Sensor Now* takes a fresh one-shot
-  reading; *zero at start* captures the first accepted reading of each run — a
+  reading, and says so and changes nothing if there is none; *zero at start* captures the first accepted reading of each run — a
   reading the device has just sent, never the last one republished after an
   adjustment, which is where the previous run ended.
 
@@ -204,9 +237,10 @@ trace and a spike in velocity and acceleration that no one walked. Range and
 *zero at start* stay free: one filters echoes, the other only arms the next run.
 
 The track drawn on screen is **0–2 m**, a practical classroom walking distance,
-and the walker is clamped to it for drawing only: a sign-flipped or zeroed
-reading is a real measurement that belongs on the graph and in the table even
-when it has nowhere to stand on the track.
+and the walker is clamped to it for drawing only: a reading from beyond 2 m still
+belongs on the graph and in the table. On the sensor screen the walker is drawn from
+the raw distance, where the student really stands, whatever the zero offset and the
+sign make of the reading, and only once an echo has come back.
 
 ## Simplifications and assumptions
 
@@ -216,10 +250,10 @@ when it has nowhere to stand on the track.
 - **Causal filter lag (`~0.1 s` per stage).** Real-time causal smoothing and trailing `0.2 s`
   least-squares derivatives keep previously drawn samples immutable at the cost of `~0.15 s`
   startup delay for smoothed position, `~0.30 s` for velocity and `~0.45 s` for acceleration (at
-  `20 Hz`, reading `0` until each window fills).
-- **`60 s` recording cap and `0.25 s` background-tab clamp.** Recordings stop at `60 s` (`≤ 3000`
-  samples at `50 Hz`) and clamp frame gaps above `0.25 s` so backgrounding a tab does not fabricate
-  stationary samples.
+  `20 Hz`, blank until each window fills).
+- **`60 s` recording cap.** Recordings stop at `60 s` (`≤ 3000` samples at `50 Hz`).
+- **Straight lines between readings.** Positions between two sensor readings up to `0.3 s` apart are
+  interpolated linearly.
 
 ## References
 
